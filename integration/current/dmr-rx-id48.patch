@@ -1,25 +1,21 @@
 diff --git a/core/radio/radio.h b/core/radio/radio.h
 --- a/core/radio/radio.h
 +++ b/core/radio/radio.h
-@@ -9,4 +9,5 @@
- #include <stdbool.h>
- #include "codeplug/codeplug.h"
-+#include "codeplug/dmr_iddb.h"
- #include "config.h"
- #include "radio/radio_p25.h"
-@@ -136,3 +137,4 @@
- 	char src_name[CODEPLUG_NAME_LEN + 1];	// codeplug contact, else the DMR ID database's text cut short, "" if unknown
-+	char src_text[DMR_IDDB_TEXT_MAX + 1];	// full caller record for the receive screen, never a codeplug field
- 	char dst_name[CODEPLUG_NAME_LEN + 1];	// talkgroup name, "" if unknown
- 	// The caller's position from an ETSI GPS Info LC (CONFIG_DMR_GPS, docs/spec/dmr-voice.md)
+@@ -487,2 +487,5 @@
+ void radio_get_view(radio_view_t *v);
++#if CONFIG_DMR
++bool radio_dmr_caller_text(uint32_t src, char *out, size_t len);
++#endif
+ // Just the view's state, for a caller short of stack (the view is some 0.7 KB)
 diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
 --- a/core/radio/radio_sm.h
 +++ b/core/radio/radio_sm.h
-@@ -215,5 +215,12 @@
+@@ -215,5 +215,13 @@
  	bool group;
  	char name[CODEPLUG_NAME_LEN + 1];
  } radio_name_t;
 +
++#include "codeplug/dmr_iddb.h"
 +// Only the four lookup-cache entries need the full ID database text.
 +typedef struct {
 +	uint32_t id;
@@ -28,11 +24,12 @@ diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
 +} radio_lookup_t;
  #endif
  
-@@ -418,3 +425,3 @@
+@@ -418,3 +426,4 @@
  	uint8_t name_count;
 -	radio_name_t lookups[RADIO_LOOKUPS];	// cache of codeplug_contact_find / dmr_iddb_lookup answers ("" = none)
 +	radio_lookup_t lookups[RADIO_LOOKUPS];	// cache of codeplug_contact_find / dmr_iddb_lookup answers ("" = none)
  	uint8_t lookup_next;
++	char dmr_rx_text[DMR_IDDB_TEXT_MAX + 1]; // current caller only, not part of radio_view_t
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
@@ -115,11 +112,12 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  }
  
  // The channel's talk target and listen list from the codeplug contacts, with their names for the screens
-@@ -1845,3 +1850,5 @@
+@@ -1845,3 +1850,6 @@
 -	find_name(sm, c->src, false, out->src_name);
 +	const char *src = find_name_text(sm, c->src, false);
 +	copy_name_sized(out->src_name, sizeof out->src_name, src);
-+	copy_name_sized(out->src_text, sizeof out->src_text, src);
++	if (out == &sm->view.dmr.call)
++		copy_name_sized(sm->dmr_rx_text, sizeof sm->dmr_rx_text, src);
  	find_name(sm, c->dst, c->group, out->dst_name);
  	out->gps_valid = false;
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
@@ -131,7 +129,7 @@ diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
 -	char fit[48];
 +	char fit[64];
  	if (y + f->h > ui_layout.hint_y)
-@@ -1788,11 +1788,45 @@
+@@ -1788,11 +1788,54 @@
 -	// Receiving: the caller large, then ID, alias, talkgroup, signal
 -	sb_init(&b, buf, sizeof buf);
 -	sb_caller(&b, &d->call);
@@ -140,10 +138,19 @@ diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
 -	const font_t *big = gfx_text_width(L->large, buf) <= name_width ? L->large : L->medium;
 -	y = call_line_marked(big, y, buf,
 -		d->call.emergency ? ui_col.warn : (d->state == RDMR_RX ? ui_col.fg : ui_col.dim), lock);
++	// Tall panels show the receive frequency above the caller, as in the reference design.
++	if (w >= 200 && gfx_height() >= 300) {
++		sb_init(&b, buf, sizeof buf);
++		sb_freq(&b, v->ch.rx_hz);
++		sb_str(&b, " MHz");
++		const font_t *freq = gfx_text_width(L->large, buf) <= w ? L->large : L->medium;
++		y = call_line(freq, y, buf, ui_col.rx) + 2;
++	}
 +	// Receiving: retain the whole database record, wrapping by pixel width instead of cutting it to one line.
 +	sb_init(&b, buf, sizeof buf);
 +	sb_caller(&b, &d->call);
-+	const char *caller = d->call.src_text[0] ? d->call.src_text : buf;
++	char full[64];
++	const char *caller = ui_svc_dmr_caller_text(d->call.src, full, sizeof full) ? full : buf;
 +	bool lock = d->state == RDMR_RX && d->codec && d->rx_decrypt;
 +	color_t caller_color = d->call.emergency ? ui_col.warn : (d->state == RDMR_RX ? ui_col.fg : ui_col.dim);
 +	const font_t *big = gfx_text_width(L->large, caller) <= w - (lock ? voice_lock_width(L->large) : 0)
@@ -185,7 +192,7 @@ diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
  	sb_init(&b, buf, sizeof buf);
  	if (d->call.src_name[0] != '\0') {
  		sb_u32(&b, d->call.src, 1);
-@@ -1821,4 +1855,4 @@
+@@ -1821,4 +1864,4 @@
 -		int room = (L->hint_y - y) / L->small->h - 2;	// the talkgroup and signal lines stay
 -		int n = wrap_lines(L->small, buf, w, room >= 2 ? 2 : 1, lines, false);
 +		int room = (L->hint_y - y) / L->small->h - 2 - (d->call.gps_valid ? 1 : 0);
@@ -202,29 +209,39 @@ diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
  	return true;
 @@ -1655,2 +1655,3 @@
  	CHECK(strcmp(d->call.src_name, "Joe") == 0);	// a private contact in the listen list
-+	CHECK(strcmp(d->call.src_text, "Joe") == 0);
++	CHECK(strcmp(sm.dmr_rx_text, "Joe") == 0);
  	CHECK(d->rssi_dbm == -85);
-@@ -2978,5 +2979,8 @@
+@@ -2978,5 +2979,7 @@
  	CHECK(d->state == RDMR_RX && d->call.to_us && !d->call.group && d->call.emergency);
  	CHECK(strcmp(d->call.src_name, "QD9XYZ Robert Lo") == 0);
 -	burst_lc(lc, 2, true);
 -	run(100);
-+	CHECK(strlen(d->call.src_text) == DMR_IDDB_TEXT_MAX);
-+	CHECK(strcmp(d->call.src_text, "QD9XYZ Robert Longname Springfield United States") == 0);
++	CHECK(strlen(sm.dmr_rx_text) == DMR_IDDB_TEXT_MAX);
++	CHECK(strcmp(sm.dmr_rx_text, "QD9XYZ Robert Longname Springfield United States") == 0);
 +	burst_lc(lc, 2, true);
 +	run(100);
-+	CHECK(strcmp(d->last.src_text, "QD9XYZ Robert Longname Springfield United States") == 0);
  	CHECK(d->reply_active && d->target_private && d->target_id == 9995555);	// the reply window
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -1608,4 +1608,9 @@
+@@ -1598,3 +1598,11 @@
++bool ui_svc_dmr_caller_text(uint32_t src, char *out, size_t len)
++{
++	if (src != 9995599u || view.state != RS_RX || view.dmr.call.src != src || !len)
++		return false;
++	snprintf(out, len, "QD9XYZ Robert Longname Springfield United States");
++	return true;
++}
++
+ static void rx_start(uint32_t src, uint32_t dst, bool group, const char *alias)
+ {
+ 	view.state = RS_RX;
+@@ -1608,4 +1616,8 @@
  	view.dmr.call.to_us = !group;
  	strcpy(view.dmr.call.src_name, contact_name(src, false));
 +	// A full-length ID database entry for exercising the receive layout.
 +	if (src == 9995599u) {
 +		strcpy(view.dmr.call.src_name, "QD9XYZ Robert Lo");
-+		strcpy(view.dmr.call.src_text, "QD9XYZ Robert Longname Springfield United States");
 +	}
  	if (group)
  		strcpy(view.dmr.call.dst_name, contact_name(dst, true));
@@ -235,3 +252,81 @@ diff --git a/tests/host/uiSim.c b/tests/host/uiSim.c
  	{ "rx_group", "rx:9991234,91,g,Q1ABC_Joe_-_Boston,_MA" },
 +	{ "rx_db48", "rx:9995599,91,g" },
  	{ "rx_private", "rx:9995678,0,p" },
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -59,2 +59,5 @@
+ static radio_view_t shared_view;	// the published copy, under view_lock
++#if CONFIG_DMR
++static char shared_dmr_text[DMR_IDDB_TEXT_MAX + 1];
++#endif
+ #if CONFIG_P25
+@@ -136,2 +139,5 @@
+ 	shared_view = sm.view;
++#if CONFIG_DMR
++	memcpy(shared_dmr_text, sm.dmr_rx_text, sizeof shared_dmr_text);
++#endif
+ 	dtmf_ready = sm.view.dtmf_ready;
+@@ -310,5 +316,25 @@
+ 	xSemaphoreGive(view_lock);
+ }
+ 
++#if CONFIG_DMR
++bool radio_dmr_caller_text(uint32_t src, char *out, size_t len)
++{
++	if (!view_lock || !len || !src)
++		return false;
++	xSemaphoreTake(view_lock, portMAX_DELAY);
++	bool ok = shared_view.state == RS_RX && shared_view.ch.mode == RADIO_MODE_DMR &&
++		shared_view.dmr.call.src == src && shared_dmr_text[0] != '\0';
++	if (ok) {
++		size_t n = strlen(shared_dmr_text);
++		if (n >= len)
++			n = len - 1;
++		memcpy(out, shared_dmr_text, n);
++		out[n] = '\0';
++	}
++	xSemaphoreGive(view_lock);
++	return ok;
++}
++#endif
++
+ #if CONFIG_DMR_TRUNK
+ void radio_with_t3_view
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -76,3 +76,4 @@
+ // --- On-the-fly channel changes (temporary, P7) ---
+ bool ui_svc_dmr_timeslot(uint8_t ts);
++bool ui_svc_dmr_caller_text(uint32_t src, char *out, size_t len);
+ bool ui_svc_dmr_color_code(uint8_t cc);
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -38,3 +38,10 @@
++#if CONFIG_DMR
++bool ui_svc_dmr_caller_text(uint32_t src, char *out, size_t len)
++{
++	return radio_dmr_caller_text(src, out, len);
++}
++#endif
++
+ uint32_t ui_svc_feat_voice(void)
+ {
+ 	uint32_t f = CONFIG_FM ? UI_FEAT_MONITOR_LATCH : 0;
+diff --git a/core/ui/ui_svc_stub.c b/core/ui/ui_svc_stub.c
+--- a/core/ui/ui_svc_stub.c
++++ b/core/ui/ui_svc_stub.c
+@@ -7,3 +7,9 @@
+ #include "ui_svc.h"
+-
+-#define WEAK __attribute__((weak))
++#include "ui_nav.h"
++
++#define WEAK __attribute__((weak))
++
++WEAK bool ui_svc_dmr_caller_text(uint32_t src, char *out, size_t len)
++{ (void)src; (void)out; (void)len; return false; }
++WEAK uint8_t ui_recent_count(void) { return 0; }
++WEAK const ui_recent_t *ui_recent_get(uint8_t i) { (void)i; return NULL; }
