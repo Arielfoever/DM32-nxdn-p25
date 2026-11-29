@@ -40,6 +40,14 @@ y [CHIRP de escritorio](https://chirpmyradio.com).
 
 En CHIRP de escritorio, habilita el modo de desarrollador (Help → Developer Mode) y carga el archivo Python con File → Load Module. Busca el modelo **PC-DM-32UV Multimode**. El driver actualizado es una contribución externa y todavía no se ha validado en este repositorio con el firmware actual. Conserva una copia del codeplug y prueba primero la lectura, antes de escribir en la radio.
 
+## Seguimiento de satélites
+
+Elige el firmware **P25 + NXDN + YSF + Satellite** (`modes-p25-nxdn-ysf-satellite`). Incluye predicción de
+pasadas y ajuste Doppler en FM. Esta variante libera RAM omitiendo M17 y D-STAR. Instala los TLE con el
+[cliente de RadioFoundry](https://github.com/RadioFoundry/RadioFoundry/blob/e51c5e81cdfc8af8c03f47c6c974d6fe14153e40/docs/user/18-satellite.md)
+y abre **Herramientas → Satélite**. El cálculo usa la posición y la hora UTC del GPS o una posición fija y una
+referencia de hora válida.
+
 ## Gráfica RSSI
 
 Abre **Menú → Herramientas → Gráfica RSSI** para ver la intensidad en dBm de la frecuencia sintonizada,
