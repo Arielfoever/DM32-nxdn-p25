@@ -23,6 +23,13 @@ The incoming source appears on the home screen after a valid header. The VFO
 and channels with both repeater fields blank use direct routing. With URCALL
 blank, the radio sends `CQCQCQ`.
 
+In simplex, the DM-32 sends an additional 120 ms of alternating bit sync before
+the standard opening header so a receiver can settle after key-up. The microphone
+queue buffers the initial speech during acquisition. The independent MMDVM replay
+checks the opening callsign and routing after discarding the first 100 ms of
+queued symbols. Over-the-air acquisition on the IC-705 and IC-9700 still needs
+confirmation.
+
 ## External hotspot
 
 Open Channels → Edit channel on the radio and select D-STAR in Mode. Edit

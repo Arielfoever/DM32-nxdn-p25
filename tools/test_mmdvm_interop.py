@@ -154,6 +154,15 @@ def validate(mode, directory):
             raise SystemExit("D-STAR: missing header, voice or end-of-transmission")
         opening = next(bytes.fromhex(line.split()[1]) for line in output.splitlines() if line.startswith("dstar-header "))
         check_dstar_slow_headers(frames, opening[:41])
+        # A simplex receiver starts demodulating after the transmitter is already keyed.
+        # Start a fresh decoder without the first 100 ms of queued symbols.
+        late = directory / "dstar-delayed.bin"
+        late.write_bytes(capture.read_bytes()[4800 * 100 // 1000:])
+        result = subprocess.check_output([receiver, mode, late], text=True, timeout=30)
+        delayed_headers = [bytes.fromhex(line.split()[1]) for line in result.splitlines()
+                           if line.startswith("dstar-header ")]
+        if delayed_headers != [opening]:
+            raise SystemExit("D-STAR: delayed simplex acquisition lost the opening RF header")
     elif mode == "m17":
         if counts["m17-link"] != 1 or counts["m17-end"] != 1 or counts["m17-voice"] < 10:
             raise SystemExit("M17: missing link setup, voice or end-of-transmission")

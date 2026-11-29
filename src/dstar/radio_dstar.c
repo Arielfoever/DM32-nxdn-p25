@@ -14,7 +14,8 @@
 #include "ambe_wire.h"
 #include "dv_engine.h"
 
-#define QUEUE 8u
+#define QUEUE 16u // retain mic frames during simplex acquisition and the protected header
+#define SIMPLEX_ACQUIRE_MS 120u
 #define PCM_PERIOD_US (AUDIO_BLOCK_MS * 1000u)
 #define MAX_CODEC_DEBT_US (2u * PCM_PERIOD_US)
 #define STACK_BYTES 8192u
@@ -335,6 +336,8 @@ static bool tx_prepare(void)
 	pause(r);
 	STORE(r->rx.tail, LOAD(r->rx.head));
 	STORE(r->tx_gen, (uint8_t)(LOAD(r->tx_gen) + 1u));
+	if (!(r->header.flags[0] & DSTAR_FLAG_REPEATER))
+		air_session_tx_preamble(&r->engine.session, DSTAR_IDLE_DIBITS, SIMPLEX_ACQUIRE_MS);
 	return dstar_engine_prime(&r->engine, &r->header);
 }
 
