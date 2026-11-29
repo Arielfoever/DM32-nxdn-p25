@@ -44,7 +44,10 @@ single-frequency repeater (SFR) to leave more main RAM free. CPS, APRS
 transmit and receive, iGate, KISS, DMR Tier III, and the custom startup image
 are available in this build.
 
-The radio header, sync, and slow-data idle follow JARL's
+Each DV superframe repeats the opening callsigns, routing flags, and header CRC in the
+slow-data field. A receiver that missed the opening can recover this information during
+the call. The regression reconstructs these bytes from an independent MMDVM receiver.
+The radio header and sync follow JARL's
 [D-STAR specification](https://www.jarl.org/English/7_dstar/STD7_0_E.pdf),
 sections 4.1 and 6 and appendices 1–2. Microphone and speaker blocks go through
 a fixed-point first-generation AMBE voice implementation. Its decoder uses the
