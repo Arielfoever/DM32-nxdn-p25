@@ -58,6 +58,14 @@ NXDN still require the compatible factory AMBE+2 codec. Preserve it with the
 RadioFoundry serial stub if already installed or merge it locally from a
 supported manufacturer firmware file when using the factory loader.
 
+The TX encoder uses the unvoiced amplitude estimate when it transmits an unvoiced
+frame. It also compensates for measured high-frequency loss before quantizing the
+harmonic amplitudes. An offline comparison used three Flite voices (slt, rms and
+awb), sampled at 8 kHz, and mbelib's independent 2400-bit/s decoder. Relative
+to the 350–1600 Hz speech bands, the median level deficit at 2800–3700 Hz
+fell from 3.5–4.6 dB to 0.3–1.1 dB across those voices. This measures spectral
+balance on synthetic speech. Listening tests on an ID-92AD remain pending.
+
 The channel regression checks both protected words and both uncoded words
 against the original ISC-licensed DSD interleave schedule. A software bench
 also plays a modeled discriminator WAV into DSD-FME with `-fd` to check the
