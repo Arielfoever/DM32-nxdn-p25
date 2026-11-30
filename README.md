@@ -122,6 +122,18 @@ El NAC/RAN de **TX** debe coincidir con el del otro equipo; Pi-Star usa NAC 293 
 
 Para cambiar el grupo sin editar el codeplug, abre **Menú rápido › TG** en el canal P25 o NXDN e introduce el ID con el teclado o las flechas; en YSF, **Menú rápido › Dest** edita el callsign de destino. **Menú rápido › Code** cambia NAC, RAN o DG-ID según el modo. Estos valores son temporales; usa **Guardar canal** si quieres conservarlos.
 
+### WIRES-X desde el DM-32UV
+
+En un canal o VFO YSF, abre **Menú rápido › 9 WX**. **Buscar nodo** consulta qué nodo responde y muestra la sala
+enlazada. Para cambiarla, selecciona **Conectar por ID**, teclea los cinco dígitos y pulsa **OK**. **Desconectar**
+solicita cerrar el enlace. Espera el estado que confirma el nodo antes de hablar con PTT.
+
+Para un hotspot WPSD o Pi-Star con YSFGateway, usa las frecuencias del hotspot, el indicativo YSF del radio y
+la configuración de desviación y DG-ID que espera el hotspot. Para un gateway convencional, prueba **YSF Wide**
+y **DG-ID 00**. Para enlazar un repetidor de la red Yaesu, el nodo local tiene que ofrecer WIRES-X por radio.
+Consulta el ID de cinco dígitos en la lista del gateway o de la red que estés usando. Esta implementación cubre
+detección, conexión directa y desconexión. La interoperabilidad por RF queda pendiente de prueba con radio físico.
+
 ### DMR AES-256 con el firmware de fábrica
 
 1. En el CPS de Baofeng, abre **Digital Encrypt Systems** y consulta la clave **AES256** de 32 bytes y su número en la columna **Encryption ID**. Usa el valor completo de 64 caracteres hexadecimales del editor de la clave. La cuadrícula puede ocultar los primeros ocho.
