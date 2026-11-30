@@ -109,7 +109,7 @@ index 7df25ff..2903dd5 100644
  #else
  	return false;
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index a931e07..5eae542 100644
+index a931e07..85f36bf 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
 @@ -1399,6 +1399,10 @@ static int call_line(const font_t *f, int y, const char *text, color_t c)
@@ -305,7 +305,62 @@ index a931e07..5eae542 100644
  			break;
  		}
  #endif
-@@ -3281,8 +3337,7 @@ static void draw_tx(const radio_view_t *v, const ui_state_t *s)
+@@ -2970,6 +3026,42 @@ static const font_t *large_font(const char *text, int room, char *out, size_t ca
+ 	return L->medium;	// out: the shortest form, shortened when drawn
+ }
+ 
++#if CONFIG_AIR
++// Large-text Home's second line during a P25 or NXDN call (#156): where the call goes, as the talk and activity lines
++// of the normal Home say it ("TG 8501 Law 1", "TG 8501" when that is too wide, the name alone when it goes first). A trunked
++// call followed shows before its own link control is read: the grant named its talk group.
++static bool large_air_dst(sbuf_t *b, const radio_view_t *v, bool name_first)
++{
++	air_call_t c;
++
++	if (!air_call(v, &c)) {
++#if CONFIG_P25_TRUNK
++		if (v->ch.mode != RADIO_MODE_P25 || v->ch.kind != CODEPLUG_KIND_P25_TRUNK ||
++		    v->p25.trunk != RADIO_P25_TRUNK_VOICE || v->p25.treq == P25_REQ_TALK)
++			return false;
++		c.unit = (v->p25.flags & RADIO_P25_UNIT) != 0;
++		c.dst_name = v->air_dst_name;
++		c.dst = v->p25.dst;
++#else
++		return false;
++#endif
++	}
++	if (c.dst == 0)
++		return false;
++	bool named = c.dst_name[0] != '\0' && !ui_name_is_id(c.dst_name, c.dst, c.unit);
++	if (named && !name_first && !c.unit) {
++		sb_str(b, TEXT_ALT_OPEN);
++		sb_air_dst(b, &c, false);
++		sb_str(b, TEXT_ALT_NEXT "TG ");
++		sb_u32(b, c.dst, 1);
++		sb_str(b, TEXT_ALT_CLOSE);
++	} else {
++		sb_air_dst(b, &c, name_first);
++	}
++	return true;
++}
++#endif
++
+ // Large-text Home (accessibility): the status strip, the channel and the talk target, each as large as fits
+ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
+ {
+@@ -3017,6 +3109,11 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
+ 			sb_str(&b, TEXT_ALT_CLOSE);
+ 		}
+ 	} else
++#endif
++#if CONFIG_AIR
++	if (large_air_dst(&b, v, s->label_first)) {
++		// (the P25 or NXDN call heard takes the line, as a DMR call does)
++	} else
+ #endif
+ 	{
+ 		sb_str(&b, mode_word(v));
+@@ -3281,8 +3378,7 @@ static void draw_tx(const radio_view_t *v, const ui_state_t *s)
  #endif
  #if CONFIG_NXDN
  	case RADIO_MODE_NXDN:
@@ -361,6 +416,36 @@ index 017fcf9..16177d5 100644
  stored. Editing a channel that is NXDN already rewrites its record and lets the tag follow, the block kept byte for
  byte; a copy at another number takes the source's tag. When the channel editor changed the RAN or the rate
  ([ui.md](ui.md) 2.1), the record is written as the safe stand-in and the tag follows it, then the edited block (its
+diff --git a/docs/spec/ui.md b/docs/spec/ui.md
+index 3a6dd33..3867ea9 100644
+--- a/docs/spec/ui.md
++++ b/docs/spec/ui.md
+@@ -74,7 +74,9 @@ Text is shortened with a middle ellipsis only as a last resort (P5 allows it for
+   short form; a frequency is never shortened. Large-text Home picks the largest font each line fits in, and takes the
+   short form before it would go below the medium font. The short form of a talkgroup is its number ("TG 91 World"
+   becomes "TG 91"); of a private contact, its name ("Joe Smith 9991234" becomes "Joe Smith"). A contact's ID alone
+-  says nothing at a glance, so it is what goes. An ID without a contact is shown as the ID.
++  says nothing at a glance, so it is what goes. An ID without a contact is shown as the ID. Large-text Home's second
++  line is the mode and power on a P25 or NXDN channel until a call is heard or a P25 trunked call is followed; then it
++  is the call's target in the same forms ("TG 8501 Law 1", "TG 8501").
+ - While a VFO frequency is being typed in dual watch, its selected pane shows the digits and blanks for the remaining
+   places in place of the old frequency, including on Large text Home. The other pane keeps its frequency. Back removes
+   a digit; OK or # tunes the selected pane.
+diff --git a/docs/user/06-home-screen.md b/docs/user/06-home-screen.md
+index 7fb8a49..55768e8 100644
+--- a/docs/user/06-home-screen.md
++++ b/docs/user/06-home-screen.md
+@@ -122,6 +122,10 @@ bigger than its frequency. The radio saves the setting and continues to show the
+ **Settings > Display > Large text** shows only the status line, the channel name and the talk target, each as large as
+ it fits. The radio keeps this setting across power off. It keeps **Settings > Display > Hint row** too.
+ 
++On a P25 or NXDN channel the second line shows the mode and power until a call comes in. During a call, and while a
++P25 trunked channel follows one, it shows the call's talk group ("TG 8501"), with the contact's name when the talk
++group is in Contacts ("TG 8501 Law 1", or "Law 1" with **Talkgroup name first** on).
++
+ <img src="../ux/screens/160x120i5/home_large_text.png" width="200" alt="Home in large text">
+ 
+ 
 diff --git a/tests/host/nxdnCodeplugTest.c b/tests/host/nxdnCodeplugTest.c
 index c6e14b3..f6f460d 100644
 --- a/tests/host/nxdnCodeplugTest.c
@@ -476,7 +561,7 @@ index 2fc258a..b166e01 100644
  	if (strcmp(t, "p25rx") == 0) {		// a P25 call: src,dst[,u|e|o] (unit call, encrypted, other talk group)
  		unsigned src = 0, dst = 0;
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index 20bdb89..4c36896 100644
+index 20bdb89..c33fbb7 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
 @@ -119,6 +119,17 @@ static const flow_t flows[] = {
@@ -513,3 +598,28 @@ index 20bdb89..4c36896 100644
  #endif
  #if CONFIG_CHANNEL_EDIT
  	// A channel saved from P25 (New from current): P25 and its NAC, no FM or DMR-only rows, talkaround automatic
+@@ -479,6 +499,24 @@ static const flow_t flows[] = {
+ #if CONFIG_YSF
+ 	{ "YSF caller on Large text Home", "ok 7 2 down down down down down ok long:back dlmode:ysf ysfrx:K1ABC", "",
+ 	  "screen=home shows=K1ABC", 0, false },
++#endif
++#if CONFIG_P25
++	// Large text Home names the P25 call's talk group where the mode and power stand (#156)
++	{ "P25 call on Large text Home", "ok 7 2 down down down down down ok long:back dlmode:p25", "p25rx:3101234,7",
++	  "screen=home shows=TG_7", 0, false },
++	{ "P25 call on Large text Home: the group's name", "ok 7 2 down down down down down ok long:back dlmode:p25",
++	  "p25rx:3101234,7 airdst:Law_1", "screen=home shows=Law_1", 0, false },
++	{ "P25 Large text Home: no call, no talk group", "ok 7 2 down down down down down ok long:back dlmode:p25", "",
++	  "screen=home hides=TG_", 0, false },
++#if CONFIG_P25_TRUNK
++	{ "P25 trunked Large text Home: the followed group", "ok 7 2 down down down down down ok long:back dlmode:p25",
++	  "p25t:3,8501", "screen=home shows=TG_8501", 0, false },
++	{ "P25 trunked Large text Home: the followed group's name",
++	  "ok 7 2 down down down down down ok long:back dlmode:p25", "p25t:3,8501 airdst:Law_1",
++	  "screen=home shows=Law_1", 0, false },
++	{ "P25 trunked Large text Home: control channel", "ok 7 2 down down down down down ok long:back dlmode:p25",
++	  "p25t:2,8501", "screen=home hides=8501", 0, false },
++#endif
+ #endif
+ 	{ "11 dual watch: Large text shows typed B VFO frequency", "ok 7 2 down down down down down ok long:back quick 7 ctx 1 vfokey",
+ 	  "1 4 6 5", "dual=1 sel=B entry=1465 showsraw=146.5__", 4, false },
