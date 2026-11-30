@@ -488,15 +488,17 @@ index f2faa14..3ea0d6e 100644
  	// Split duplex (docs/spec/split-duplex.md), all optional (NULL: the driver can't; the role is not offered).
  	// The modem clock: free-running microseconds (wraps), the clock slot_clock is stamped in. RX half and TIME
 diff --git a/platform/hrc7000/common.ld b/platform/hrc7000/common.ld
-index 9bcbbce..f30ada1 100644
+index 9bcbbce..44395de 100644
 --- a/platform/hrc7000/common.ld
 +++ b/platform/hrc7000/common.ld
-@@ -27,7 +27,8 @@ SECTIONS
+@@ -27,7 +27,9 @@ SECTIONS
  		*(EXCLUDE_FILE(*hrc7000_dmr.o *hrc7000_bs.o *dmr_glue.o) .text EXCLUDE_FILE(*hrc7000_dmr.o *hrc7000_bs.o *dmr_glue.o) .text.*)
  		*(.flashfunc .flashfunc.*)	/* HRC_FLASHFUNC: task-side code in the files placed in RAM below */
- 		/* ... and the engine's set-up, start and stop: task-side, once per mode change; matched here before .ramfunc */
+-		/* ... and the engine's set-up, start and stop: task-side, once per mode change; matched here before .ramfunc */
 -		*hrc7000_dmr.o(.text.hrc7000_dmr_init .text.hrc7000_dmr_run .text.hrc7000_dmr_halt)
++		/* Engine setup, channel configuration, and diagnostics run in task context. */
 +		*hrc7000_dmr.o(.text.hrc7000_dmr_init .text.hrc7000_dmr_run .text.hrc7000_dmr_halt
++			       .text.hrc7000_dmr_configure .text.hrc7000_dmr_set_cc_filter
 +			       .text.hrc7000_dmr_set_rx_crc_diag .text.hrc7000_dmr_rx_crc_rejected)
  		. = ALIGN(4);
  	} >FLASH
