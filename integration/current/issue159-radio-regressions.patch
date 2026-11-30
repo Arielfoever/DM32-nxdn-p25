@@ -58,6 +58,27 @@ index fa9e08d..e9527e8 100644
  void air_framer_rx_reset(air_framer_t *fr);
  // A received chunk (the provider's AIR_EV_RX). Calls the mode's hooks from inside
  void air_framer_rx(air_framer_t *fr, const air_chunk_t *c);
+diff --git a/core/hotspot/hotspotSplit.c b/core/hotspot/hotspotSplit.c
+index d64e422..8d2476c 100644
+--- a/core/hotspot/hotspotSplit.c
++++ b/core/hotspot/hotspotSplit.c
+@@ -1458,11 +1458,12 @@ static uint8_t tx_sched(const uint8_t *p, uint8_t len, uint8_t *data, uint8_t *r
+ 			e->burst = r != NET_SKIP;
+ 			e->cach_valid = has_cach;
+ 			e->cach = host_cach;
+-			e->b = b;
+-			e->lc_valid = lc != NULL;
+-			if (lc != NULL) {
++			// An idle slot with CACH has no burst or link-control data to copy.
++			if (e->burst)
++				e->b = b;
++			e->lc_valid = e->burst && lc != NULL;
++			if (e->lc_valid)
+ 				memcpy(e->lc, lc, LC_LEN);
+-			}
+ 			outcome = same ? SPLIT_SCHED_REPLACED : SPLIT_SCHED_QUEUED;
+ 		}
+ 		if (outcome == SPLIT_SCHED_REPLACED) {
 diff --git a/core/p25/p25_follow.c b/core/p25/p25_follow.c
 index e955881..42b5229 100644
 --- a/core/p25/p25_follow.c
@@ -537,7 +558,7 @@ index 2d77cb5..271528d 100644
  # modem table window (platform/hrc7000/vocoder.c, tools/hrc7000_codec.py)
  codec_symbols = ["__codec_slot", "__codec_slot_end", "__codec_run_lo", "__codec_run_hi", "__codec_tab_lo", "__codec_tab_hi"]
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index 96b51dd..d6d4b59 100644
+index 96b51dd..2153506 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
 @@ -785,8 +785,8 @@ endif
@@ -562,6 +583,37 @@ index 96b51dd..d6d4b59 100644
  
  # The language lookup and the fonts' Latin-1 glyphs, with Spanish, without, and with Spanish the default (core/ui/i18n.c,
  # docs/spec/ui.md 2.5)
+@@ -1998,6 +1998,30 @@ check-run:
+ 			{ echo "tests/host: no run group runs $$t (add it to one, or to HELPERS)"; exit 1; }; done
+ .PHONY: check-run
+ 
++# The added modes use the portable providers and do not need a radio.
++run: run-digital-extras
++run-digital-extras: p25EngineTestDes ambeVoiceReplayTest gfxSplashTest radioCoreTestAirInterop \
++                    radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw radioFeaturesReplayTest uiFlowTestReplay
++	./p25EngineTestDes
++	./ambeVoiceReplayTest
++	./gfxSplashTest
++	./radioCoreTestAirInterop
++	./radioCoreTestMonitor
++	./radioCoreTestCw
++	./radioCoreTestMonitorCw
++	./radioFeaturesReplayTest
++	./uiFlowTestReplay
++.PHONY: run-digital-extras
++
++ifneq ($(wildcard $(CORE)/dstar/radio_dstar.c),)
++run: run-dstar
++run-dstar: radioCoreTestDstar codeplugEditTestDstar uiFlowTestDstar
++	./radioCoreTestDstar
++	./codeplugEditTestDstar
++	./uiFlowTestDstar
++.PHONY: run-dstar
++endif
++
+ # The web control page's set (CONFIG_NET_WEBCTL) in its own table: its index.html replaces the plain one, so the two
+ # can't share a table. A radio with a drawing, and a hand mic's if one has it, gives it its keys.json, radio.svg and
+ # mic.svg
 diff --git a/tests/host/nxdnEngineTest.c b/tests/host/nxdnEngineTest.c
 index 499ee32..5c28500 100644
 --- a/tests/host/nxdnEngineTest.c

@@ -82,12 +82,12 @@ jobs:
             (cd "$T" && ./"$t")
           done
 
-      - name: Check graphics and translation catalogs
+      - name: Check graphics, translations and split-duplex scheduling
         working-directory: build/current
         run: |
           set -eu
-          make -C tests/host -j4 gfxTest gfxTestZh
-          (cd tests/host && ./gfxTest && ./gfxTestZh)
+          make -C tests/host -j4 check-run gfxTest gfxTestZh splitDuplexTest
+          (cd tests/host && ./gfxTest && ./gfxTestZh && ./splitDuplexTest)
           python3 tools/i18n.py --check --allow-pending
 
       - name: Check the TLE client
