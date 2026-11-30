@@ -104,6 +104,14 @@ jobs:
       - name: Decode digital TX with MMDVM
         run: python3 tools/test_mmdvm_interop.py
 
+      - name: Check the D-STAR stream receiver
+        run: |
+          set -eu
+          cc -std=c11 -Wall -Wextra -Werror -Isrc/dstar -Ibuild/current/core \
+            src/dstar/dv_frame.c src/dstar/dv_stream.c src/dstar/ambe_wire.c \
+            build/current/core/dmr/ambe/ambeFec.c tests/test_dstar_stream.c -o "$RUNNER_TEMP/dstar-stream"
+          "$RUNNER_TEMP/dstar-stream"
+
       - name: Check D-STAR GMSK receive acquisition
         run: |
           set -eu

@@ -161,6 +161,50 @@ static void test_realign(bool insert)
 	assert(memcmp(t.voice, voice_b, sizeof t.voice) == 0);
 }
 
+// A weak signal: every sync word of the call arrives with bit errors. Two are still a sync, so the call goes on
+// past three superframes; with three in each the receiver coasts that long and releases the channel.
+static void test_sync_errors(unsigned errors, bool invert)
+{
+	static const uint8_t idle[DSTAR_SLOW_DATA_BYTES] = {0x66, 0x66, 0x66};
+	static const unsigned at[] = { 1, 10, 22 };
+	dstar_stream_t r;
+	struct trace t = {0};
+	dstar_stream_init(&r, &hooks, &t);
+	opening(&r, &simplex, invert, false);
+	for (unsigned seq = 0; seq < DSTAR_SUPERFRAME_FRAMES * 5u; seq++) {
+		uint8_t air[DSTAR_FRAME_BYTES];
+		dstar_frame_encode(air, seq & 1 ? voice_a : voice_b, idle, (uint8_t)(seq % DSTAR_SUPERFRAME_FRAMES));
+		if (seq % DSTAR_SUPERFRAME_FRAMES == 0)
+			for (unsigned i = 0; i < errors; i++)
+				air[DSTAR_VOICE_BYTES + at[i] / 8] ^= 1u << (at[i] % 8);
+		feed(&r, air, DSTAR_FRAME_BITS, invert);
+	}
+	if (errors <= 2) {
+		assert(t.starts == 1 && t.ends == 0 && t.voices == DSTAR_SUPERFRAME_FRAMES * 5u);
+		assert(memcmp(t.voice, voice_b, sizeof t.voice) == 0);
+	} else {
+		assert(t.starts == 1 && t.ends == 1 && t.voices < DSTAR_SUPERFRAME_FRAMES * 4u);
+	}
+}
+
+// The end pattern with bit errors still ends the call, at once and not after three superframes of noise
+static void test_end_errors(bool invert)
+{
+	dstar_stream_t r;
+	struct trace t = {0};
+	uint8_t tail[DSTAR_END_BITS / 8];
+	dstar_stream_init(&r, &hooks, &t);
+	opening(&r, &simplex, invert, false);
+	for (unsigned seq = 0; seq < 4; seq++)
+		frame(&r, voice_a, (uint8_t)seq, invert);
+	memcpy(tail, dstar_end, sizeof tail);
+	tail[1] ^= 0x10;
+	tail[4] ^= 0x02;
+	tail[5] ^= 0x40;
+	feed(&r, tail, DSTAR_END_BITS, invert);
+	assert(t.ends == 1 && t.voices == 4);
+}
+
 static void flip(uint8_t *frame, unsigned i)
 {
 	frame[i / 8] ^= 0x80u >> (i % 8);
@@ -203,6 +247,12 @@ int main(void)
 	test_non_dv();
 	test_realign(false);
 	test_realign(true);
+	for (unsigned errors = 0; errors <= 3; errors++) {
+		test_sync_errors(errors, false);
+		test_sync_errors(errors, true);
+	}
+	test_end_errors(false);
+	test_end_errors(true);
 	test_channel_words();
 	puts("D-STAR stream and AMBE channel words passed");
 	return 0;
