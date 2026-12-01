@@ -16,7 +16,8 @@ static const uint8_t voice_a[DSTAR_VOICE_BYTES] = { 0x37, 0xad, 0x7c, 0x4e, 0, 0
 static const uint8_t voice_b[DSTAR_VOICE_BYTES] = { 0x49, 0xac, 0x05, 0x11, 0x82, 0x34, 0xde, 0xe2, 0x31 };
 
 struct trace {
-	unsigned starts, late, voices, ends;
+	unsigned starts, late, voices, ends, messages;
+	char message[DSTAR_MESSAGE_CHARS + 1];
 	dstar_header_t header;
 	uint8_t voice[DSTAR_VOICE_BYTES];
 };
@@ -44,7 +45,14 @@ static void end(void *ctx)
 	trace->ends++;
 }
 
-static const dstar_stream_ops_t hooks = { start, voice, end };
+static void message(const char *text, void *ctx)
+{
+	struct trace *trace = ctx;
+	trace->messages++;
+	strcpy(trace->message, text);
+}
+
+static const dstar_stream_ops_t hooks = { .start = start, .voice = voice, .end = end, .message = message };
 
 static void feed(dstar_stream_t *r, const uint8_t *data, unsigned count, bool invert)
 {
@@ -76,6 +84,61 @@ static void frame(dstar_stream_t *r, const uint8_t *data, uint8_t seq, bool inve
 	static const uint8_t idle[DSTAR_SLOW_DATA_BYTES] = {0x66, 0x66, 0x66};
 	dstar_frame_encode(air, data, idle, seq);
 	feed(r, air, DSTAR_FRAME_BITS, invert);
+}
+
+static void test_metadata(void)
+{
+	static const char expected[] = "$$CRC7A44,XE1POC>APRS,DSTAR*:!1929.00N/09852.00W[\r";
+	dstar_tx_data_t data = { .message = "DM32 / XE1POC       " };
+	data.dprs_len = dstar_dprs_packet(data.dprs, (const uint8_t *)"XE1POC  ", "!1929.00N/09852.00W[");
+	assert(data.dprs_len == sizeof expected - 1 && !memcmp(data.dprs, expected, data.dprs_len));
+
+	uint8_t header[DSTAR_HEADER_WITH_FCS], got[DSTAR_DPRS_BYTES];
+	unsigned n = 0;
+	dstar_header_pack(&simplex, header);
+	dstar_stream_t rx;
+	struct trace t = {0};
+	dstar_stream_init(&rx, &hooks, &t);
+	opening(&rx, &simplex, true, false);
+	for (unsigned cycle = 0; cycle < 3; cycle++) {
+		uint8_t block[6];
+		for (uint8_t seq = 0; seq < DSTAR_SUPERFRAME_FRAMES; seq++) {
+			uint8_t slow[3], air[DSTAR_FRAME_BYTES];
+			dstar_slow_tx(header, &data, seq, cycle, slow);
+			dstar_frame_encode(air, voice_a, slow, seq);
+			feed(&rx, air, DSTAR_FRAME_BITS, true);
+			if (seq == 0)
+				continue;
+			memcpy(block + ((seq & 1u) ? 0u : 3u), slow, 3);
+			if (seq & 1u)
+				continue;
+			if (cycle < 2 && block[0] >= 0x31 && block[0] <= 0x35) {
+				unsigned count = block[0] & 15u;
+				assert(n + count <= sizeof got);
+				memcpy(got + n, block + 1, count);
+				n += count;
+			}
+			if (cycle == 0 && seq <= 8)
+				assert(block[0] == 0x40u + (seq / 2u - 1u));
+			if (cycle == 2 && seq == 2)
+				assert(block[0] == 0x55 && !memcmp(block + 1, header, 5));
+		}
+	}
+	assert(n == data.dprs_len && !memcmp(got, expected, n));
+	assert(t.messages == 2 && !strcmp(t.message, "DM32 / XE1POC"));
+	assert(t.voices == 3 * DSTAR_SUPERFRAME_FRAMES);
+
+	feed(&rx, dstar_end, DSTAR_END_BITS, true);
+	opening(&rx, &simplex, false, false);
+	for (uint8_t seq = 0; seq < 9; seq++) {
+		uint8_t slow[3], air[DSTAR_FRAME_BYTES];
+		dstar_slow_tx(header, &data, seq, 0, slow);
+		if (seq == 3)
+			slow[0] = 0x66; // missing second fragment must not reuse the previous call's text
+		dstar_frame_encode(air, voice_b, slow, seq);
+		feed(&rx, air, DSTAR_FRAME_BITS, false);
+	}
+	assert(t.messages == 2);
 }
 
 static void test_conversation(bool invert)
@@ -242,6 +305,7 @@ static void test_channel_words(void)
 
 int main(void)
 {
+	test_metadata();
 	test_conversation(false);
 	test_conversation(true);
 	test_late_entry();

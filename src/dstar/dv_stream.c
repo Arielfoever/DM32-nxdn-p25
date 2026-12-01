@@ -59,9 +59,45 @@ static void begin(dstar_stream_t *r, const dstar_header_t *h)
 	r->since_sync = 0;
 	r->pos = 0;
 	r->late = h == NULL;
+	r->message_mask = 0;
 	memset(r->frame, 0, DSTAR_FRAME_BYTES);
 	if (r->ops.start)
 		r->ops.start(h, r->ctx);
+}
+
+static void receive_message(dstar_stream_t *r)
+{
+	unsigned sequence = r->since_sync / DSTAR_FRAME_BITS;
+	if (!r->ops.message || sequence == 0 || sequence >= DSTAR_SUPERFRAME_FRAMES)
+		return;
+	uint8_t slow[DSTAR_SLOW_DATA_BYTES], voice[DSTAR_VOICE_BYTES];
+	if (dstar_frame_decode(r->frame, voice, slow)) {
+		r->message_mask = 0;
+		return;
+	}
+	if (sequence & 1u) {
+		memcpy(r->slow_first, slow, sizeof slow);
+		return;
+	}
+	if (r->slow_first[0] < 0x40 || r->slow_first[0] > 0x43)
+		return;
+	unsigned part = r->slow_first[0] - 0x40u;
+	if (r->message_mask & (1u << part))
+		r->message_mask = 0;
+	char *out = r->message + part * 5u;
+	memcpy(out, r->slow_first + 1, 2);
+	memcpy(out + 2, slow, 3);
+	for (unsigned i = 0; i < 5; i++)
+		if (out[i] < ' ' || out[i] > '~')
+			out[i] = ' ';
+	r->message_mask |= 1u << part;
+	if (r->message_mask == 0x0F) {
+		unsigned n = DSTAR_MESSAGE_CHARS;
+		while (n && r->message[n - 1] == ' ')
+			n--;
+		r->message[n] = '\0';
+		r->ops.message(r->message, r->ctx);
+	}
 }
 
 void dstar_stream_bit(dstar_stream_t *r, unsigned bit)
@@ -144,11 +180,13 @@ void dstar_stream_bit(dstar_stream_t *r, unsigned bit)
 		if (r->pos == DSTAR_FRAME_BITS - 1 && r->ops.voice)
 			r->ops.voice(r->frame, r->ctx);
 		r->since_sync = r->pos = 0;
+		r->message_mask = r->slow_first[0] = 0;
 		memset(r->frame, 0, DSTAR_FRAME_BYTES);
 		return;
 	}
 	put(r->frame, r->pos++, bit ^ r->invert);
 	if (r->pos == DSTAR_FRAME_BITS) {
+		receive_message(r);
 		if (r->ops.voice)
 			r->ops.voice(r->frame, r->ctx);
 		r->pos = 0;

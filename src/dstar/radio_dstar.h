@@ -6,9 +6,10 @@
 #include "hal_audio.h"
 #include "codeplug/codeplug.h"
 #include "radio/radio_air.h"
+#include "dv_frame.h"
 
 typedef struct {
-	char source[9], destination[9];
+	char source[9], destination[9], message[DSTAR_MESSAGE_CHARS + 1];
 	bool rx, played;
 } radio_dstar_view_t;
 

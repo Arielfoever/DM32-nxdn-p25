@@ -21,6 +21,7 @@ typedef struct {
 	void (*start)(const dstar_header_t *header, void *ctx); // NULL header on late entry
 	void (*voice)(const uint8_t frame[DSTAR_VOICE_BYTES], void *ctx);
 	void (*end)(void *ctx);
+	void (*message)(const char text[DSTAR_MESSAGE_CHARS + 1], void *ctx);
 } dstar_stream_ops_t;
 
 typedef struct {
@@ -30,6 +31,8 @@ typedef struct {
 	uint16_t pos, since_sync;
 	uint8_t used, state;
 	bool invert, late;
+	uint8_t message_mask, slow_first[3];
+	char message[DSTAR_MESSAGE_CHARS + 1];
 	uint8_t frame[DSTAR_HEADER_AIR_BYTES];
 } dstar_stream_t;
 
