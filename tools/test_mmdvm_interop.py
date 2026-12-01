@@ -64,7 +64,7 @@ def build_receivers(directory, iq, m17, host):
     ], check=True)
     subprocess.run([
         *cxx, "-I", host, *(host / f"{name}.cpp" for name in
-                            ("NXDNLICH", "NXDNSACCH", "NXDNFACCH1", "NXDNConvolution", "NXDNCRC")),
+                            ("NXDNLICH", "NXDNSACCH", "NXDNFACCH1", "NXDNConvolution", "NXDNCRC", "NXDNLayer3")),
         ROOT / "tests/nxdn/stubs/utils_count.cc", ROOT / "tests/nxdn/test_nxdn_current_mmdvm.cc",
         "-o", directory / "mmdvm-host-nxdn",
     ], check=True)
@@ -171,7 +171,10 @@ def validate(mode, directory):
         # frame capture at that clock to verify the protocol, including LICH
         # and FACCH. NXDN96 demodulation at its native rate is outside this test.
         payloads.write_bytes(bytes(10) + b"".join(dibits(data) for _, data in frames))
-        subprocess.run([directory / "mmdvm-host-nxdn", payloads], check=True, timeout=30)
+        command = [directory / "mmdvm-host-nxdn", mode, payloads]
+        if mode == "nxdn48":
+            command.append(directory / "nxdn48-echo.bin")
+        subprocess.run(command, check=True, timeout=30)
     else:
         if mode == "p25" and counts["p25-header"] < 1:
             raise SystemExit("P25: MMDVM did not decode the header")
@@ -190,7 +193,7 @@ def main():
     args = parser.parse_args()
     sources = [reference(args.references.resolve() / name, *source) for name, source in REFERENCES.items()]
     host = args.tree.resolve() / "tests/host"
-    subprocess.run(["make", "-C", host, *CAPTURE_TESTS], check=True)
+    subprocess.run(["make", "-C", host, *CAPTURE_TESTS, "nxdnEngineTest"], check=True)
     with tempfile.TemporaryDirectory(prefix="dm32-mmdvm-") as output:
         directory = Path(output)
         build_receivers(directory, *sources)
@@ -198,6 +201,7 @@ def main():
             subprocess.run([host / test, directory], cwd=host, check=True, timeout=90)
         for mode in MODES:
             validate(mode, directory)
+        subprocess.run([host / "nxdnEngineTest", directory / "nxdn48-echo.bin"], cwd=host, check=True, timeout=30)
 
 
 if __name__ == "__main__":
