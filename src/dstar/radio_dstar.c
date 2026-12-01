@@ -4,6 +4,12 @@
 #if CONFIG_DSTAR
 #include <string.h>
 #include "board.h"
+#include "settings/settings.h"
+#if CONFIG_APRS && CONFIG_POSITION
+#include "aprs/aprs_fmt.h"
+#include "hal_time.h"
+#include "position/position.h"
+#endif
 #include "codeplug/codeplug.h"
 #include "radio/radio.h"
 #include "radio/mic_gain_pcm.h"
@@ -41,6 +47,8 @@ typedef struct {
 	bool speaker, tx_slow, keyed;
 	bool streaming, sending, rx_recovering;
 	uint8_t source[8];
+	uint32_t message_version;
+	char message[DSTAR_MESSAGE_CHARS + 1];
 	dstar_header_t header;
 } dstar_radio_t;
 
@@ -79,6 +87,16 @@ static bool get(voice_queue_t *q, uint8_t gen, uint8_t *frame)
 	return false;
 }
 
+static void receive_message(const char text[DSTAR_MESSAGE_CHARS + 1], void *ctx)
+{
+	dstar_radio_t *r = ctx;
+	uint32_t version = LOAD(r->message_version);
+	STORE(r->message_version, version + 1u);
+	for (unsigned i = 0; i <= DSTAR_MESSAGE_CHARS; i++)
+		STORE(r->message[i], text ? text[i] : 0);
+	STORE(r->message_version, version + 2u);
+}
+
 static void start(const dstar_header_t *header, void *ctx)
 {
 	dstar_radio_t *r = ctx;
@@ -86,6 +104,7 @@ static void start(const dstar_header_t *header, void *ctx)
 		uint8_t ch = header ? header->my[i] : ' ';
 		STORE(r->source[i], ch >= ' ' && ch <= '~' ? ch : ' ');
 	}
+	receive_message(NULL, r);
 	STORE(r->call, (uint8_t)(LOAD(r->call) + 1u));
 }
 
@@ -271,7 +290,7 @@ bool radio_dstar_streaming(void)
 
 void radio_dstar_begin(void)
 {
-	static const dstar_engine_hooks_t hooks = { .rx = { start, voice, end }, .tx_voice = tx_voice };
+	static const dstar_engine_hooks_t hooks = { .rx = { .start = start, .voice = voice, .end = end, .message = receive_message }, .tx_voice = tx_voice };
 	radio_dstar_end();
 	if (!radio_dstar_fits())
 		return;
@@ -324,6 +343,13 @@ bool radio_dstar_poll(radio_dstar_view_t *view)
 		if (r->streaming && !v.rx && !queued && (!audio->spk_pending || !audio->spk_pending()))
 			pause(r);
 		v.played = LOAD(r->speaker);
+		if (v.rx || v.played) {
+			uint32_t version = LOAD(r->message_version);
+			for (unsigned i = 0; i <= DSTAR_MESSAGE_CHARS; i++)
+				v.message[i] = LOAD(r->message[i]);
+			if ((version & 1u) || version != LOAD(r->message_version))
+				memset(v.message, 0, sizeof v.message);
+		}
 		for (unsigned i = 0; i < 8; i++)
 			v.source[i] = LOAD(r->source[i]);
 		for (unsigned i = 8; i != 0 && v.source[i - 1] == ' '; i--)
@@ -355,6 +381,41 @@ static uint8_t tx_fault(void)
 	return TXDENY_NONE;
 }
 
+static void tx_data(dstar_radio_t *r)
+{
+	dstar_tx_data_t *data = &r->engine.tx_data;
+	dstar_message_read(data->message);
+	unsigned length = 0;
+	for (; data->message[length]; length++) {
+		char c = data->message[length];
+		if (c < ' ' || c > '~')
+			data->message[length] = ' ';
+	}
+	while (length && data->message[length - 1] == ' ')
+		length--;
+	if (length)
+		memset(data->message + length, ' ', DSTAR_MESSAGE_CHARS - length);
+	else
+		data->message[0] = '\0';
+
+	data->dprs_len = 0;
+#if CONFIG_APRS && CONFIG_POSITION
+	settings_t settings;
+	settings_read(&settings);
+	position_fix_t fix;
+	if (settings.dstar_dprs == 1 && position_fix(&fix, hal_millis()) != POSITION_SRC_NONE) {
+		aprs_report_t report = {
+			.pos = { .lat = fix.lat, .lon = fix.lon, .course = APRS_COURSE_NONE,
+				 .speed_kn = APRS_SPEED_NONE, .alt_m = APRS_ALT_NONE, .sym_table = '/', .sym_code = '[' },
+			.ambiguity = position_ambiguity(),
+		};
+		char position[21];
+		if (aprs_build_position(&report, position, sizeof position))
+			data->dprs_len = dstar_dprs_packet(data->dprs, r->header.my, position);
+	}
+#endif
+}
+
 static bool tx_prepare(void)
 {
 	dstar_radio_t *r = radio;
@@ -369,6 +430,7 @@ static bool tx_prepare(void)
 	STORE(r->tx_gen, (uint8_t)(LOAD(r->tx_gen) + 1u));
 	if (!(r->header.flags[0] & DSTAR_FLAG_REPEATER))
 		air_session_tx_preamble(&r->engine.session, DSTAR_IDLE_DIBITS, SIMPLEX_ACQUIRE_MS);
+	tx_data(r);
 	return dstar_engine_prime(&r->engine, &r->header);
 }
 

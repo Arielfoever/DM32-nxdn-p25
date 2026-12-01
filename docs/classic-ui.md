@@ -23,3 +23,7 @@ Keep a working firmware and codeplug backup. This source-only public variant use
 ## Verification
 
 The patch applies to the pinned assembled tree with and without D-STAR. Classic simulator checks cover style persistence, home layout, RSSI, GHz/VHF tuning, and all seven focused menu rows on both 240×320 and inset display geometries. Run `make -C build/current/tests/host check-classic-ui` to execute the focused Classic tests with the DM-32 color and font options. The GCC 14 Full image compiled locally (821,676 bytes; 210,144/211,456 bytes of main RAM). The official stack checker subsequently passed all 11 tasks and 14 interrupt handlers, with 108 bytes of minimum headroom beyond the reserved margin. It still reports 76 unresolved pointer calls and 61 conservative function-frame estimates. Full CI and hardware testing of this public artwork remain pending. The upstream workflow runs the complete stack and regression checks. M17 caller metadata is tracked separately in issue #187; this Classic contribution does not include the metadata fix.
+
+## Upstream synchronization
+
+The Classic source branch now incorporates upstream `1b0725e9`, including upstream's M17 metadata fix (#187), scan fixes and D-STAR slow-data changes. Earlier build numbers and validation above refer to the previous baseline; the updated integration requires a new CI run and hardware verification. The older experimental download is unchanged.

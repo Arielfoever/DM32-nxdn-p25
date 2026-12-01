@@ -51,10 +51,23 @@ single-frequency repeater (SFR) to leave more main RAM free. CPS, APRS
 transmit and receive, iGate, KISS, DMR Tier III, and the custom startup image
 are available in this build.
 
-Each DV superframe repeats the opening callsigns, routing flags, and header CRC in the
-slow-data field. A receiver that missed the opening can recover this information during
-the call. The regression reconstructs these bytes from an independent MMDVM receiver.
-The radio header and sync follow JARL's
+## DV text and D-PRS
+
+- **Settings → Location → D-STAR TX message** sets an optional message of up to
+  20 characters. Save an empty message to turn it off. The codeplug keeps the
+  text across power cycles. The home screen shows complete incoming messages
+  during the call.
+- **Settings → Location → D-PRS on PTT** sends a GPS-A position report during a
+  D-STAR transmission. It defaults to Off. Position source and ambiguity come
+  from the radio's existing Location settings. A report is sent only when the
+  selected source has a valid position. With both text and position enabled,
+  allow about a second for the initial slow-data blocks to reach the receiver.
+
+DV slow data alternates complete metadata bursts with repeats of the opening
+callsigns, routing flags, and header CRC. With text and D-PRS disabled, every
+superframe repeats the header. The receiver displays DV text and the transmitter
+sends GPS-A positions. The firmware does not decode incoming D-PRS positions.
+The radio header, sync, and slow data follow JARL's
 [D-STAR specification](https://www.jarl.org/English/7_dstar/STD7_0_E.pdf),
 sections 4.1 and 6 and appendices 1–2. Microphone and speaker blocks go through
 a fixed-point first-generation AMBE voice implementation. Its decoder uses the

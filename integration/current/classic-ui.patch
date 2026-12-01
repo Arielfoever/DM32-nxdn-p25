@@ -654,23 +654,21 @@
  static void centered_home_checks(void)
  {
  	static const char *const sizes[] = { "240x320", "240x320i10x5" };
-@@ -2459,8 +2555,14 @@
+@@ -2512,7 +2608,12 @@
  }
- #endif
  
 -int main(void)
 +int main(int argc, char **argv)
  {
++    (void)argc; (void)argv;
 +#if CONFIG_UI_KAWAII && CONFIG_UI_COLOR
 +    if (argc > 1 && !strcmp(argv[1], "--menu-icons")) { factory_menu_icon_checks(); return fails != 0; }
 +    if (argc > 1 && !strcmp(argv[1], "--classic")) { factory_classic_checks(); factory_menu_icon_checks(); return fails != 0; }
 +#endif
-+
-+
- 	if (check_name_is_id() != 0)
- 		return 1;
- #if CONFIG_SCAN
-@@ -2469,6 +2571,8 @@
+ 	scan_and_dv_checks();
+ #if CONFIG_UI_COLOR && CONFIG_M17
+ 	m17_metadata_checks();
+@@ -2522,6 +2623,8 @@
  #if CONFIG_UI_KAWAII && CONFIG_UI_COLOR
  	home_name_layout_checks();
  	centered_home_checks();
