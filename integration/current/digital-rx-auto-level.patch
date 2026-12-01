@@ -1,0 +1,518 @@
+diff --git a/core/radio/digital_rx_trim.c b/core/radio/digital_rx_trim.c
+index 1f64253..8bd0f3d 100644
+--- a/core/radio/digital_rx_trim.c
++++ b/core/radio/digital_rx_trim.c
+@@ -6,18 +6,120 @@
+ #if CONFIG_DIGITAL_RX_TRIM
+ #include "hal_audio.h"
+ 
++// Auto level: a gain that comes up for a quiet voice and leaves a voice of normal level alone. It works on the decoded
++// 20 ms blocks (one peak per block), so it needs nothing of the call stack and serves every digital mode that calls
++// digital_rx_trim_apply. Gains are Q8: 256 is unity.
++#define AGC_UNITY		256u
++#define AGC_MAX			1024u	// +12 dB: the top of the fixed levels
++#define AGC_TARGET		8192u	// block peak the gain aims for (-12 dBFS); a voice at or above it keeps unity
++#define AGC_GATE		256u	// a block whose peak is under this (-42 dBFS) is a pause: nothing is learned from it
++#define AGC_UP_SHIFT		4	// the gain closes 1/16 of the way to its target per block (about 0.3 s) when it rises
++#define AGC_RESET_BLOCKS	50u	// a second of pauses: the next voice is another talker and starts at unity
++
+ static uint8_t level;
+ 
++typedef struct {
++	uint16_t env;		// the voice's peak level: up fast, down slowly, learned from blocks above the gate only
++	uint16_t gain;		// the gain the last block ended on
++	uint8_t quiet;		// blocks in a row under the gate, up to AGC_RESET_BLOCKS
++	uint8_t seen;		// the setting the last block saw: entering Auto starts from unity
++} agc_t;
++
++static agc_t agc = { 0, AGC_UNITY, 0, 0 };
++
+ void digital_rx_trim_set(uint8_t step)
+ {
+ 	__atomic_store_n(&level, digital_rx_trim_step(step), __ATOMIC_RELAXED);
+ }
+ 
++uint16_t digital_rx_trim_auto_gain(void)
++{
++	return __atomic_load_n(&level, __ATOMIC_RELAXED) == DIGITAL_RX_AUTO_STEP ? agc.gain : (uint16_t)AGC_UNITY;
++}
++
++static void agc_reset(void)
++{
++	agc.env = 0;
++	agc.gain = AGC_UNITY;
++	agc.quiet = 0;
++}
++
++static void agc_block(int16_t *speaker)
++{
++	uint32_t peak = 0;
++
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++) {
++		int32_t s = speaker[i];
++		uint32_t m = (uint32_t)(s < 0 ? -s : s);
++		if (m > peak)
++			peak = m;
++	}
++
++	uint32_t from = agc.gain, to = from;
++
++	if (peak < AGC_GATE) {
++		// A pause between words keeps the gain, so the next word does not start at a different level. A long one ends the
++		// talker's turn: back to unity, and nothing more to do until a voice returns
++		if (agc.quiet < AGC_RESET_BLOCKS)
++			agc.quiet++;
++		if (agc.quiet == AGC_RESET_BLOCKS) {
++			agc.env = 0;
++			agc.gain = AGC_UNITY;
++			return;
++		}
++	} else {
++		agc.quiet = 0;
++		if (agc.env == 0 || peak > agc.env) {
++			agc.env = (uint16_t)(agc.env == 0 ? peak : agc.env + ((peak - agc.env) >> 1));
++		} else {
++			uint32_t fall = (agc.env - peak) >> 4;
++			agc.env = (uint16_t)(agc.env - (fall ? fall : agc.env > peak));
++		}
++
++		// The gain that would bring the voice to the target, between unity and the top; louder voices are never cut
++		uint32_t want = ((uint32_t)AGC_TARGET << 8) / agc.env;
++		want = want < AGC_UNITY ? AGC_UNITY : want > AGC_MAX ? AGC_MAX : want;
++		if (want < to) {
++			to = want;	// a louder voice takes the gain down at once
++		} else {
++			uint32_t up = (want - to) >> AGC_UP_SHIFT;
++			to += up ? up : (want > to);	// and comes up slowly, at least one step while it is short of the target
++		}
++		// This block's own peak never clips: the gain that would just reach full scale caps it
++		uint32_t cap = ((uint32_t)INT16_MAX << 8) / peak;
++		if (to > cap)
++			to = cap < AGC_UNITY ? AGC_UNITY : cap;
++	}
++
++	agc.gain = (uint16_t)to;
++	if (from == AGC_UNITY && to == AGC_UNITY)
++		return;
++
++	// A rising gain ramps across the block; a falling one holds its new value for the whole block, which a loud onset
++	// needs before its peak clips
++	int32_t g = (int32_t)(to < from ? to : from) << 8;
++	int32_t step = to > from ? (((int32_t)to - (int32_t)from) << 8) / (int32_t)AUDIO_BLOCK_SAMPLES : 0;
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++) {
++		g += step;
++		int32_t v = ((int32_t)speaker[i] * (g >> 8)) / (int32_t)AGC_UNITY;
++		speaker[i] = (int16_t)(v > INT16_MAX ? INT16_MAX : v < INT16_MIN ? INT16_MIN : v);
++	}
++}
++
+ void digital_rx_trim_apply(int16_t *speaker)
+ {
+ 	uint8_t step = __atomic_load_n(&level, __ATOMIC_RELAXED);
++
++	if (step != agc.seen) {
++		agc.seen = step;
++		agc_reset();
++	}
+ 	if (step == 0)
+ 		return;
++	if (step == DIGITAL_RX_AUTO_STEP) {
++		agc_block(speaker);
++		return;
++	}
+ 
+ 	if (step > DIGITAL_RX_TRIM_MAX) {
+ 		unsigned factor = 1u << (step - DIGITAL_RX_TRIM_MAX);
+diff --git a/core/radio/digital_rx_trim.h b/core/radio/digital_rx_trim.h
+index f2edc1b..4b0ffaf 100644
+--- a/core/radio/digital_rx_trim.h
++++ b/core/radio/digital_rx_trim.h
+@@ -10,22 +10,30 @@
+ #define DIGITAL_RX_TRIM_MAX 3
+ #define DIGITAL_RX_BOOST_MAX 2
+ #define DIGITAL_RX_TRIM_DB 6
++// Stored step 6 is "Auto": a gain that rises only for a quiet voice (see digital_rx_trim.c). The settings list and the
++// debug link carry it as this out-of-range dB value, so no real level can collide with it
++#define DIGITAL_RX_AUTO_STEP (DIGITAL_RX_TRIM_MAX + DIGITAL_RX_BOOST_MAX + 1)
++#define DIGITAL_RX_AUTO_VALUE 127
+ 
+ #if CONFIG_DIGITAL_RX_TRIM
+ static inline uint8_t digital_rx_trim_step(uint8_t stored)
+ {
+-	return stored <= DIGITAL_RX_TRIM_MAX + DIGITAL_RX_BOOST_MAX ? stored : 0;
++	return stored <= DIGITAL_RX_AUTO_STEP ? stored : 0;
+ }
+ 
+ static inline int8_t digital_rx_trim_db(uint8_t stored)
+ {
+ 	uint8_t step = digital_rx_trim_step(stored);
++	if (step == DIGITAL_RX_AUTO_STEP)
++		return DIGITAL_RX_AUTO_VALUE;
+ 	return (int8_t)((step <= DIGITAL_RX_TRIM_MAX ? -(int)step : step - DIGITAL_RX_TRIM_MAX) * DIGITAL_RX_TRIM_DB);
+ }
+ 
+ void digital_rx_trim_set(uint8_t step);
+ // Apply to one decoded receive block before any UI sounds are mixed into it.
+ void digital_rx_trim_apply(int16_t *speaker);
++// The gain Auto last applied, Q8 (256 = unity); 256 in every other setting. For tests and diagnostics
++uint16_t digital_rx_trim_auto_gain(void);
+ #else
+ static inline void digital_rx_trim_apply(int16_t *speaker)
+ {
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index e86cc3c..46780d2 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -34,6 +34,7 @@
+ #include "hal_time.h"
+ #include "radio/tones.h"
+ #include "radio/mic_gain.h"
++#include "radio/digital_rx_trim.h"
+ #include "radio/ref_trim.h"
+ #include "radio/radio_am.h"
+ #include "radio/radio_bands.h"
+@@ -8639,11 +8640,12 @@ static const int16_t v_permit[] = { RADIO_PERMIT_DEFAULT, RADIO_PERMIT_CHIRP, RA
+ static const tr_id_t n_permit[] = { TRN(VALUE_DEFAULT, "Default"), TRN(SET_VALUE_PERMIT_CHIRP, "Chirp"),
+ 	TRN(SET_VALUE_PERMIT_TRIPLE, "Triple beep") };
+ #if CONFIG_DIGITAL_RX_TRIM
+-static const int16_t v_digital_rx_level[] = { 0, 6, 12, -6, -12, -18 };
++static const int16_t v_digital_rx_level[] = { 0, 6, 12, -6, -12, -18, DIGITAL_RX_AUTO_VALUE };
+ static const tr_id_t n_digital_rx_level[] = {
+ 	TRX(DIGITAL_RX_LEVEL_0_DB, "0 dB"), TRX(DIGITAL_RX_LEVEL_PLUS6_DB, "+6 dB"),
+ 	TRX(DIGITAL_RX_LEVEL_PLUS12_DB, "+12 dB"), TRX(DIGITAL_RX_LEVEL_6_DB, "-6 dB"),
+-	TRX(DIGITAL_RX_LEVEL_12_DB, "-12 dB"), TRX(DIGITAL_RX_LEVEL_18_DB, "-18 dB")
++	TRX(DIGITAL_RX_LEVEL_12_DB, "-12 dB"), TRX(DIGITAL_RX_LEVEL_18_DB, "-18 dB"),
++	TRX(DIGITAL_RX_LEVEL_AUTO, "Auto")
+ };
+ #endif
+ #if CONFIG_MDC1200
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index dd5002f..1b7442b 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -660,11 +660,16 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		return true;
+ #if CONFIG_DIGITAL_RX_TRIM
+ 	case UI_SET_DIGITAL_RX_TRIM: {
+-		if (value < -DIGITAL_RX_TRIM_DB * DIGITAL_RX_TRIM_MAX ||
+-		    value > DIGITAL_RX_TRIM_DB * DIGITAL_RX_BOOST_MAX || value % DIGITAL_RX_TRIM_DB != 0)
+-			return false;
+-		uint8_t step = value > 0 ? (uint8_t)(DIGITAL_RX_TRIM_MAX + value / DIGITAL_RX_TRIM_DB) :
+-			(uint8_t)(value / -DIGITAL_RX_TRIM_DB);
++		uint8_t step;
++		if (value == DIGITAL_RX_AUTO_VALUE) {
++			step = DIGITAL_RX_AUTO_STEP;
++		} else {
++			if (value < -DIGITAL_RX_TRIM_DB * DIGITAL_RX_TRIM_MAX ||
++			    value > DIGITAL_RX_TRIM_DB * DIGITAL_RX_BOOST_MAX || value % DIGITAL_RX_TRIM_DB != 0)
++				return false;
++			step = value > 0 ? (uint8_t)(DIGITAL_RX_TRIM_MAX + value / DIGITAL_RX_TRIM_DB) :
++				(uint8_t)(value / -DIGITAL_RX_TRIM_DB);
++		}
+ 		st = settings_begin();
+ 		st->digital_rx_trim = step;
+ 		settings_end(hal_millis());
+diff --git a/docs/spec/radio-features.md b/docs/spec/radio-features.md
+index e698bfa..a82a795 100644
+--- a/docs/spec/radio-features.md
++++ b/docs/spec/radio-features.md
+@@ -593,12 +593,22 @@ hook; `hal_power_t.volume()` says where the level comes from (`radio_volume_src_
+ | Knob position | `radio_view_t.volume_knob`: the knob's 0..100 % with the same 2 % filter, in force or not (also while held), -1 without a knob the MCU reads. While held, a change shows the unlock hint, as a key does. `radio_volume_knob()` (`UI_FEAT_VOLUME_KNOB`) says whether the board has such a knob; Settings > Key lock > Knob when locked (`UI_SET_KNOB_WHEN_LOCKED`) is shown only then |
+ | Beeps | Key and status tones keep their own level (Tone volume, 4) and are mixed at the board's speaker path as before |
+ 
+-**Digital RX level.** With `CONFIG_DIGITAL_RX_TRIM`, Settings > Sound offers 0, +6, +12, −6, −12, and −18 dB.
++**Digital RX level.** With `CONFIG_DIGITAL_RX_TRIM`, Settings > Sound offers 0, +6, +12, −6, −12, and −18 dB, and **Auto**.
+ The saved value takes effect on the next audio block. Positive settings boost decoded voice with saturation at the PCM
+ limits before tone mixing. The trim applies to DMR, NXDN, YSF, P25, M17, and D-STAR on builds with those modes.
+ The trim leaves the physical knob, analog reception, transmit samples, and tone level alone. Decoder peak
+ statistics are measured before attenuation. The default 0 dB preserves every sample.
+ 
++Auto raises a quiet voice and leaves a voice of normal level alone. It works on each decoded 20 ms block, in this order:
++the block's peak is measured; a block under −42 dBFS (256) is a pause and teaches nothing; any other block updates the
++voice's peak level (rising by half the difference, falling by 1/16). The gain aims for a block peak of −12 dBFS (8192),
++between unity and +12 dB (x4). It never cuts: a voice already at the target or above keeps unity, sample for sample.
++The gain falls at once when the voice gets louder and rises by 1/16 of the way to its target per block (about 0.3 s).
++A rising gain ramps across the block; a falling one holds its new value for the whole block. No block is boosted past
++full scale. A pause keeps the gain, and a second of pauses (50 blocks) returns it to unity for the next talker. Entering
++Auto from another level starts at unity. The thresholds are the `AGC_*` constants of `core/radio/digital_rx_trim.c`;
++they were chosen on synthetic tones and need tuning on real calls. `tests/host/digitalRxAgcTest.c` covers them.
++
+ **Debug link.** RADIO op 30 (`debuglink.md` 3.8) sets a step 0..16, or `0xFF` for "back to the knob". On a `soft` radio
+ it stores the step as the UI does (`0xFF` stores the default); on a `knob` radio it sets the override; on a radio with
+ `volume.src=none` it answers unavailable. The `features` view shows `volume.src`, `volume.max`, `volume.step` (the
+diff --git a/docs/spec/settings-store.md b/docs/spec/settings-store.md
+index b933d16..fcef636 100644
+--- a/docs/spec/settings-store.md
++++ b/docs/spec/settings-store.md
+@@ -173,7 +173,7 @@ callsign. The own DMR ID is always the codeplug's.
+ | crash report | packed into spare bits, so an older record reads as off with no target: the mode (0 off, 1 ask, 2 send at once) in `accent` bits 4-5; the target's codeplug contact number (0 none, else 1..1024, 11 bits) bits 0-5 in `theme` bits 2-7 and bits 6-10 in `updown_home` bits 2-6. `theme` and `updown_home` keep their value in bits 0-1; read and write them through `settings_theme` / `settings_updown_home` and `settings_crash_*` (`settings.h`). Firmware from before reads a `theme` or `updown_home` with these bits as out of range: the dark theme and Up/Down = channel ([crash-log.md](crash-log.md) 5.2) |
+ | scan limits and LEDs | Page 1 appends `rs_led_mode` (default, scan amber, off) and both optional VFO limits in Hz. Zero keeps the original indicators and scans the entire current band. |
+ | Home appearance | Page 1 uses two reserved bytes after `rs_permit_style` for `home_flags` (zone hidden, compact dual watch, and channel number hidden during zone scan) and `home_text_color` (a palette index). An older record keeps the original appearance. |
+-| Digital RX level | Page 1 uses the former `reserved_ui` byte as `digital_rx_trim`, 0 for the original level, 1–3 for attenuation, or 4–5 for boost in 6 dB steps. An older record or an unknown value keeps the original level. |
++| Digital RX level | Page 1 uses the former `reserved_ui` byte as `digital_rx_trim`, 0 for the original level, 1–3 for attenuation, 4–5 for boost in 6 dB steps, or 6 for Auto (a gain for quiet voices). An older record or an unknown value keeps the original level, so a firmware without Auto reads 6 as 0 dB. |
+ | talk permit style | The appended `rs_permit_style` byte lets the owner pick a chirp or three beeps across modes. Zero keeps each mode's original behavior. The existing flags still store talk-permit enable and FM roger beep. |
+ | visual style | Page 1: `classic_style` uses the first byte reserved after the VFO digital settings. Zero uses the build's default style. One uses RadioFoundry styling and boot artwork. Two uses the centered Home layout with RadioFoundry boot artwork. The appended byte `home_name_first` is 1 for a larger channel name on Pink Home, 0 for the default frequency emphasis. Older records read 0. |
+ 
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index e4e83fb..cdb3782 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -199,6 +199,11 @@ P25VOICE := p25VoiceTest.c $(CORE)/p25/p25Voice.c $(CORE)/radio/digital_rx_trim.
+ p25VoiceTest: $(P25VOICE) $(CORE)/p25/p25Voice.h $(CORE)/radio/digital_rx_trim.h $(wildcard $(CORE)/mbe/*.h)
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_DIGITAL_RX_TRIM=1 -o $@ $(P25VOICE) -lm
+ 
++# Digital RX level "Auto": the gain for a quiet voice (core/radio/digital_rx_trim.c)
++TESTS   += digitalRxAgcTest
++digitalRxAgcTest: digitalRxAgcTest.c $(CORE)/radio/digital_rx_trim.c $(CORE)/radio/digital_rx_trim.h
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_DIGITAL_RX_TRIM=1 -o $@ digitalRxAgcTest.c $(CORE)/radio/digital_rx_trim.c -lm
++
+ # The fixed-point kernels the signal code shares (core/dsp/fxp.h)
+ TESTS   += fxpTest
+ fxpTest: fxpTest.c $(CORE)/dsp/fxp.h
+@@ -298,6 +303,7 @@ run: $(TESTS)
+ 	./m17VoiceTest | tail -1
+ 	./p25TrunkTest
+ 	./p25VoiceTest
++	./digitalRxAgcTest
+ 	./hrc6000AirTest
+ 	./radioKeysTest
+ 	./zoneShareTest
+diff --git a/tests/host/digitalRxAgcTest.c b/tests/host/digitalRxAgcTest.c
+new file mode 100644
+index 0000000..3da5afd
+--- /dev/null
++++ b/tests/host/digitalRxAgcTest.c
+@@ -0,0 +1,233 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Copyright (c) 2026 lyra XE1POC (changes)
++// Digital RX level "Auto" (core/radio/digital_rx_trim.c): a quiet voice comes up toward +12 dB, a voice of normal level
++// is left alone sample for sample, a loud onset takes the gain down at once without clipping, pauses keep the gain and a
++// long one ends it, and the fixed levels behave as before.
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "hal_audio.h"
++#include "radio/digital_rx_trim.h"
++
++static int failures, checks;
++#define CHECK(c, ...) do { checks++; if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
++
++static unsigned phase;
++
++// One block of a 200 Hz tone of this amplitude, continuing the phase of the last block
++static void tone(int16_t *b, int amp)
++{
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++, phase++)
++		b[i] = (int16_t)lround(amp * sin(2.0 * M_PI * 200.0 * phase / 8000.0));
++}
++
++static int peak_of(const int16_t *b)
++{
++	int p = 0;
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++) {
++		int m = b[i] < 0 ? -(int)b[i] : b[i];
++		if (m > p)
++			p = m;
++	}
++	return p;
++}
++
++static void test_normal_voice_untouched(void)
++{
++	int16_t in[AUDIO_BLOCK_SAMPLES], out[AUDIO_BLOCK_SAMPLES];
++
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP);
++	for (unsigned n = 0; n < 200; n++) {
++		tone(in, 9000 + (int)(n * 37 % 7000));	// 9000..15999, wandering like a voice
++		memcpy(out, in, sizeof in);
++		digital_rx_trim_apply(out);
++		CHECK(memcmp(in, out, sizeof in) == 0, "block %u of a normal voice is unchanged", n);
++		CHECK(digital_rx_trim_auto_gain() == 256, "gain stays at unity (%u)", digital_rx_trim_auto_gain());
++	}
++	digital_rx_trim_set(0);
++}
++
++static void test_quiet_voice_comes_up(void)
++{
++	int16_t b[AUDIO_BLOCK_SAMPLES];
++	uint16_t last = 256;
++	int outpeak = 0;
++
++	digital_rx_trim_set(0);
++	digital_rx_trim_apply(b);	// a block on another setting: Auto starts again from unity
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP);
++	for (unsigned n = 0; n < 80; n++) {
++		tone(b, 1500);
++		digital_rx_trim_apply(b);
++		uint16_t g = digital_rx_trim_auto_gain();
++		CHECK(g >= last && g <= 1024, "gain only rises for a steady quiet voice, never above +12 dB (%u after %u)", g, last);
++		last = g;
++		outpeak = peak_of(b);
++		CHECK(outpeak <= 32767, "no wrap");
++	}
++	CHECK(last >= 900, "after 1.6 s the gain is near +12 dB (%u)", last);
++	CHECK(outpeak >= 5500 && outpeak <= 6100, "a 1500 peak voice plays at about 6000 (%d)", outpeak);
++	digital_rx_trim_set(0);
++}
++
++static void test_gain_in_between(void)
++{
++	int16_t b[AUDIO_BLOCK_SAMPLES];
++
++	digital_rx_trim_set(0);
++	digital_rx_trim_apply(b);
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP);
++	for (unsigned n = 0; n < 200; n++) {
++		tone(b, 4000);	// half the target: wants +6 dB
++		digital_rx_trim_apply(b);
++	}
++	uint16_t g = digital_rx_trim_auto_gain();
++	CHECK(g >= 480 && g <= 530, "a voice at half the target settles near +6 dB (%u)", g);
++	digital_rx_trim_set(0);
++}
++
++static void test_loud_onset(void)
++{
++	int16_t b[AUDIO_BLOCK_SAMPLES], in[AUDIO_BLOCK_SAMPLES];
++
++	digital_rx_trim_set(0);
++	digital_rx_trim_apply(b);
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP);
++	for (unsigned n = 0; n < 80; n++) {
++		tone(b, 1500);
++		digital_rx_trim_apply(b);
++	}
++	CHECK(digital_rx_trim_auto_gain() >= 900, "up at +12 dB first");
++
++	tone(in, 30000);
++	memcpy(b, in, sizeof in);
++	digital_rx_trim_apply(b);
++	CHECK(digital_rx_trim_auto_gain() == 256, "a loud voice takes the gain down at once (%u)", digital_rx_trim_auto_gain());
++	CHECK(memcmp(in, b, sizeof in) == 0, "and its first block is not boosted or clipped");
++
++	for (unsigned n = 0; n < 20; n++) {
++		tone(in, 12000);
++		memcpy(b, in, sizeof in);
++		digital_rx_trim_apply(b);
++		CHECK(memcmp(in, b, sizeof in) == 0, "the loud talker stays untouched");
++	}
++
++	// Full scale on both rails: no overflow in the arithmetic, no gain
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
++		b[i] = i & 1 ? INT16_MAX : INT16_MIN;
++	memcpy(in, b, sizeof in);
++	digital_rx_trim_apply(b);
++	CHECK(memcmp(in, b, sizeof in) == 0, "full-scale samples pass as they are");
++	digital_rx_trim_set(0);
++}
++
++static void test_pauses(void)
++{
++	int16_t b[AUDIO_BLOCK_SAMPLES];
++
++	digital_rx_trim_set(0);
++	digital_rx_trim_apply(b);
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP);
++	for (unsigned n = 0; n < 60; n++) {
++		tone(b, 1500);
++		digital_rx_trim_apply(b);
++	}
++	uint16_t g = digital_rx_trim_auto_gain();
++	CHECK(g > 800, "a quiet voice was boosted");
++
++	for (unsigned n = 0; n < 40; n++) {	// 0.8 s of near silence: the gain waits
++		tone(b, 40);
++		digital_rx_trim_apply(b);
++		CHECK(digital_rx_trim_auto_gain() == g, "a pause keeps the gain (block %u: %u)", n, digital_rx_trim_auto_gain());
++		CHECK(peak_of(b) <= 40 * 4 + 4, "noise in a pause stays small (%d)", peak_of(b));
++	}
++	tone(b, 1500);
++	digital_rx_trim_apply(b);
++	CHECK(digital_rx_trim_auto_gain() >= g, "the voice resumes at the gain it had");
++
++	for (unsigned n = 0; n < 60; n++) {	// a second of silence ends the turn
++		memset(b, 0, sizeof b);
++		digital_rx_trim_apply(b);
++	}
++	CHECK(digital_rx_trim_auto_gain() == 256, "a long silence returns to unity (%u)", digital_rx_trim_auto_gain());
++	tone(b, 1500);
++	digital_rx_trim_apply(b);
++	CHECK(digital_rx_trim_auto_gain() < 320, "the next talker starts near unity (%u)", digital_rx_trim_auto_gain());
++	digital_rx_trim_set(0);
++}
++
++static void test_ramp_has_no_step(void)
++{
++	int16_t b[AUDIO_BLOCK_SAMPLES], ref[AUDIO_BLOCK_SAMPLES];
++
++	digital_rx_trim_set(0);
++	digital_rx_trim_apply(b);
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP);
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
++		ref[i] = 1000;	// a constant level, to see the gain itself
++	memcpy(b, ref, sizeof b);
++	digital_rx_trim_apply(b);	// the first block: from unity toward the new gain
++	int rising = 1;
++	for (unsigned i = 1; i < AUDIO_BLOCK_SAMPLES; i++)
++		if (b[i] < b[i - 1])
++			rising = 0;
++	CHECK(rising && b[0] >= 1000 && b[AUDIO_BLOCK_SAMPLES - 1] > b[0], "the gain ramps up across the block (%d..%d)", b[0],
++	      b[AUDIO_BLOCK_SAMPLES - 1]);
++	digital_rx_trim_set(0);
++}
++
++static void test_fixed_levels_as_before(void)
++{
++	int16_t b[AUDIO_BLOCK_SAMPLES];
++
++	for (uint8_t step = 0; step <= DIGITAL_RX_TRIM_MAX; step++) {
++		for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
++			b[i] = 1000;
++		digital_rx_trim_set(step);
++		digital_rx_trim_apply(b);
++		CHECK(b[5] == (1000 >> step), "step %u halves %u times (%d)", step, step, b[5]);
++		CHECK(digital_rx_trim_auto_gain() == 256, "no Auto gain on a fixed level");
++	}
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
++		b[i] = 1000;
++	digital_rx_trim_set(DIGITAL_RX_TRIM_MAX + DIGITAL_RX_BOOST_MAX);
++	digital_rx_trim_apply(b);
++	CHECK(b[5] == 4000, "+12 dB is x4 (%d)", b[5]);
++
++	digital_rx_trim_set(UINT8_MAX);
++	for (unsigned i = 0; i < AUDIO_BLOCK_SAMPLES; i++)
++		b[i] = 1000;
++	digital_rx_trim_apply(b);
++	CHECK(b[5] == 1000, "an unknown setting keeps unity");
++	digital_rx_trim_set(DIGITAL_RX_AUTO_STEP + 1);
++	digital_rx_trim_apply(b);
++	CHECK(b[5] == 1000, "one past Auto keeps unity too");
++	digital_rx_trim_set(0);
++}
++
++static void test_stored_value(void)
++{
++	CHECK(digital_rx_trim_step(DIGITAL_RX_AUTO_STEP) == DIGITAL_RX_AUTO_STEP, "Auto is a stored step");
++	CHECK(digital_rx_trim_step(DIGITAL_RX_AUTO_STEP + 1) == 0, "an older or unknown value is 0 dB");
++	CHECK(digital_rx_trim_db(DIGITAL_RX_AUTO_STEP) == DIGITAL_RX_AUTO_VALUE, "Auto reads as its list value");
++	CHECK(digital_rx_trim_db(0) == 0 && digital_rx_trim_db(1) == -6 && digital_rx_trim_db(4) == 6 &&
++	      digital_rx_trim_db(5) == 12, "the fixed levels read as before");
++	CHECK(DIGITAL_RX_AUTO_VALUE > DIGITAL_RX_TRIM_DB * DIGITAL_RX_BOOST_MAX, "no fixed level can be mistaken for it");
++}
++
++int main(void)
++{
++	test_stored_value();
++	test_normal_voice_untouched();
++	test_quiet_voice_comes_up();
++	test_gain_in_between();
++	test_loud_onset();
++	test_pauses();
++	test_ramp_has_no_step();
++	test_fixed_levels_as_before();
++	printf("%d checks, %d failures\n", checks, failures);
++	return failures != 0;
++}
