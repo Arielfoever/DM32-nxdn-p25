@@ -82,6 +82,9 @@ jobs:
             (cd "$T" && ./"$t")
           done
 
+      - name: Check Factory Classic color layout
+        run: make -C build/current/tests/host check-classic-ui
+
       - name: Check graphics, translations and split-duplex scheduling
         working-directory: build/current
         run: |

@@ -679,3 +679,19 @@
  	{
  		char err[256];
  		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -838,6 +838,13 @@
+ uiFlowTestReplay: uiFlowTest.c $(UIDEPS)
+ 	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_DMR_REPLAY=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
+ 
++# Classic is an opt-in color style; test it using the same font options as the DM32.
++.PHONY: check-classic-ui
++uiFlowTestClassic: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
++check-classic-ui: uiFlowTestClassic
++	./uiFlowTestClassic --classic
++
+ uiFlowTest: uiFlowTest.c $(UIDEPS)
+ 	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
+ 
