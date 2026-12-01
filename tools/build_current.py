@@ -164,13 +164,7 @@ PATCHES = (
 
 
 def run(*args, cwd=None):
-	command = [str(a) for a in args]
-	if args[:2] == ('git', 'apply'):
-		# The build tree is checked out with LF. Some overlay patches have CRLF in the repository.
-		patch = Path(args[-1]).read_bytes().replace(b'\r\n', b'\n')
-		subprocess.run([*command[:-1], '-'], input=patch, cwd=cwd, check=True)
-	else:
-		subprocess.run(command, cwd=cwd, check=True)
+	subprocess.run([str(a) for a in args], cwd=cwd, check=True)
 
 
 def out(*args, cwd=None):
@@ -281,16 +275,6 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'digital-rx-auto-level.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'apply', '--binary', '--unidiff-zero', PATCH_DIR / 'issue159-chinese-translations.patch', cwd=tree)
-	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-wiresx.patch', cwd=tree)
-	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
-	run('git', 'apply', '--binary', '-C1', PATCH_DIR / 'dmr-crc-diagnostics.patch', cwd=tree)
-	run('git', 'apply', '--binary', '-C1', PATCH_DIR / 'm17-fixed-rx.patch', cwd=tree)
-	run('git', 'apply', '--binary', PATCH_DIR / 'nxdn48-hotspot-interop.patch', cwd=tree)
-	run('git', 'apply', '--binary', PATCH_DIR / 'issue155-nxdn-rx-list.patch', cwd=tree)
-	run('git', 'apply', '--binary', PATCH_DIR / 'fm-mdc-ptt-default.patch', cwd=tree)
-	run('git', 'apply', '--binary', PATCH_DIR / 'vox-talkaround-nxdn-ran-only.patch', cwd=tree)
-	# Keep live caller and destination names visible in monitored and Large Text Home layouts (#174).
-	run('git', 'apply', '--binary', PATCH_DIR / 'issue174-home-caller.patch', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 
 
