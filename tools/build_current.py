@@ -289,6 +289,9 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'vox-talkaround-nxdn-ran-only.patch', cwd=tree)
 	# Keep live caller and destination names visible in monitored and Large Text Home layouts (#174).
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue174-home-caller.patch', cwd=tree)
+	# Optional, persistent Classic visual style; no factory assets or codec material.
+	run('git', 'apply', '--binary', PATCH_DIR / 'classic-ui.patch', cwd=tree)
+	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 
 
