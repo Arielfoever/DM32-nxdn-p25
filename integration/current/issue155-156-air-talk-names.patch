@@ -509,9 +509,8 @@ index 0a12489..248bd7e 100644
  	CHECK(v->nac == P25_NAC_DEFAULT && v->src == 1001 && v->dst == 77);
  	CHECK(hw.led[LED_GREEN] && !hw.audio && radio_view_wakes(&sm.view));	// voice is PCM, not the FM speaker path
  	CHECK(aud.started);			// the voice stream plays it
-@@ -8412,7 +8415,20 @@ static void test_p25_trunk(void)
+@@ -8412,7 +8415,18 @@ static void test_p25_trunk(void)
  	site.grant_ch = 0x100A;
-+	added_contact = (contact_t){ "County Fire Main", 201, CONTACT_GROUP, 0 };
  	CHECK(p25_engine_tx_prepare(&far_eng) && p25_engine_tx_go(&far_eng));
  	far_tx = true;
 -	run(800);
@@ -523,15 +522,14 @@ index 0a12489..248bd7e 100644
 +		if (v->trunk == RADIO_P25_TRUNK_VOICE && v->dst != 201)
 +			tg_kept = false;
 +		if (v->trunk == RADIO_P25_TRUNK_VOICE && v->dst == 201)
-+			CHECK(strcmp(sm.view.air_dst_name, "County Fire Main") == 0);
++			CHECK(strcmp(sm.view.air_dst_name, "Main Ops") == 0);
 +	}
 +	CHECK(tg_kept);
  	CHECK(hw.rx_hz == TS_VOICE && v->trunk == RADIO_P25_TRUNK_VOICE && sm.view.state == RS_RX);
  	CHECK((v->flags & RADIO_P25_PLAYED) && v->dst == 201 && v->src == 1001 && hw.led[LED_GREEN]);
-+	CHECK(strcmp(sm.view.air_dst_name, "County Fire Main") == 0);
-+	added_contact.id = 0;
++	CHECK(strcmp(sm.view.air_dst_name, "Main Ops") == 0);
  	run(600);
-@@ -8893,6 +8909,7 @@ static void test_nxdn_rx(void)
+@@ -8893,6 +8907,7 @@ static void test_nxdn_rx(void)
  	dec_in_order = 0;
  	v_decode_hook = dec_hook;
  	nfar_next = 0;
@@ -539,7 +537,7 @@ index 0a12489..248bd7e 100644
  	nfar_begin(true, 1, 2001, false, 20);
  	CHECK(nxdn_engine_tx_prepare(&nfar) && nxdn_engine_tx_go(&nfar));
  	nfar_tx = true;
-@@ -8900,6 +8917,8 @@ static void test_nxdn_rx(void)
+@@ -8900,6 +8915,8 @@ static void test_nxdn_rx(void)
  	CHECK(sm.view.state == RS_RX && hw.led[LED_GREEN]);
  	CHECK((v->flags & (RADIO_NXDN_RX | RADIO_NXDN_PLAYED)) == (RADIO_NXDN_RX | RADIO_NXDN_PLAYED));
  	CHECK(strcmp(sm.view.air_src_name, "WX2NX") == 0);
