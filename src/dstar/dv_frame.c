@@ -23,7 +23,7 @@ static void set_bit(uint8_t *bytes, unsigned at, uint8_t value)
 	bytes[at / 8] |= value << (at % 8);
 }
 
-static uint16_t dstar_fcs(const uint8_t *bytes, unsigned length)
+uint16_t dstar_fcs(const uint8_t *bytes, unsigned length)
 {
 	uint16_t fcs = 0xFFFF;
 	for (unsigned i = 0; i < length; ++i) {

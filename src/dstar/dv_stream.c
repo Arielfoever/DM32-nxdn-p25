@@ -51,6 +51,8 @@ void dstar_stream_reset(dstar_stream_t *r)
 	r->pos = 0;
 	r->since_sync = 0;
 	r->early = r->recent = 0;
+	r->data_used = 0;
+	r->data_discard = false;
 }
 
 static void begin(dstar_stream_t *r, const dstar_header_t *h)
@@ -60,15 +62,48 @@ static void begin(dstar_stream_t *r, const dstar_header_t *h)
 	r->pos = 0;
 	r->late = h == NULL;
 	r->message_mask = 0;
+	r->data_used = 0;
+	r->data_discard = false;
+	r->slow_first[0] = 0;
 	memset(r->frame, 0, DSTAR_FRAME_BYTES);
 	if (r->ops.start)
 		r->ops.start(h, r->ctx);
 }
 
-static void receive_message(dstar_stream_t *r)
+static void receive_data(dstar_stream_t *r, const uint8_t *bytes, unsigned n)
+{
+	for (unsigned i = 0; i < n; i++) {
+		uint8_t c = bytes[i];
+		if (r->data_discard) {
+			if (c == '\r' || c == '\n')
+				r->data_discard = false;
+			continue;
+		}
+		// NMEA can restart at '$'. GPS-A can contain it in a base-91 coordinate
+		// or comment, so preserve that entire CRC-protected line until its end.
+		bool gpsa = r->data_used >= 5 && memcmp(r->data, "$$CRC", 5) == 0;
+		if (c == '$' && r->data_used != 1 && !gpsa)
+			r->data_used = 0;
+		if (!r->data_used && c != '$')
+			continue;
+		if (r->data_used == sizeof r->data || (c < ' ' && c != '\r' && c != '\n') || c > '~') {
+			r->data_used = 0;
+			r->data_discard = c != '\r' && c != '\n';
+			continue;
+		}
+		r->data[r->data_used++] = c;
+		if (c == '\r' || c == '\n') {
+			if (r->ops.data)
+				r->ops.data(r->data, r->data_used, r->ctx);
+			r->data_used = 0;
+		}
+	}
+}
+
+static void receive_slow(dstar_stream_t *r)
 {
 	unsigned sequence = r->since_sync / DSTAR_FRAME_BITS;
-	if (!r->ops.message || sequence == 0 || sequence >= DSTAR_SUPERFRAME_FRAMES)
+	if ((!r->ops.message && !r->ops.data) || sequence == 0 || sequence >= DSTAR_SUPERFRAME_FRAMES)
 		return;
 	uint8_t slow[DSTAR_SLOW_DATA_BYTES], voice[DSTAR_VOICE_BYTES];
 	if (dstar_frame_decode(r->frame, voice, slow)) {
@@ -79,9 +114,23 @@ static void receive_message(dstar_stream_t *r)
 		memcpy(r->slow_first, slow, sizeof slow);
 		return;
 	}
-	if (r->slow_first[0] < 0x40 || r->slow_first[0] > 0x43)
+	uint8_t type = r->slow_first[0];
+	r->slow_first[0] = 0;
+	if ((type & 0xF0u) == 0x30u) {
+		unsigned n = type & 15u;
+		if (n < 1 || n > 5) {
+			r->data_used = 0;
+			r->data_discard = true;
+			return;
+		}
+		receive_data(r, r->slow_first + 1, n < 2 ? n : 2);
+		if (n > 2)
+			receive_data(r, slow, n - 2);
 		return;
-	unsigned part = r->slow_first[0] - 0x40u;
+	}
+	if (!r->ops.message || type < 0x40 || type > 0x43)
+		return;
+	unsigned part = type - 0x40u;
 	if (r->message_mask & (1u << part))
 		r->message_mask = 0;
 	char *out = r->message + part * 5u;
@@ -177,6 +226,10 @@ void dstar_stream_bit(dstar_stream_t *r, unsigned bit)
 	if ((r->pos == DSTAR_FRAME_BITS - 1 && sync_errs <= SYNC_ERRS) ||
 	    (sync_errs == 0 && (sync_boundary || realign))) {
 		// If the clock slipped, discard this frame and align to the next one.
+		if (r->pos != DSTAR_FRAME_BITS - 1) {
+			r->data_discard |= r->data_used != 0;
+			r->data_used = 0;
+		}
 		if (r->pos == DSTAR_FRAME_BITS - 1 && r->ops.voice)
 			r->ops.voice(r->frame, r->ctx);
 		r->since_sync = r->pos = 0;
@@ -186,7 +239,7 @@ void dstar_stream_bit(dstar_stream_t *r, unsigned bit)
 	}
 	put(r->frame, r->pos++, bit ^ r->invert);
 	if (r->pos == DSTAR_FRAME_BITS) {
-		receive_message(r);
+		receive_slow(r);
 		if (r->ops.voice)
 			r->ops.voice(r->frame, r->ctx);
 		r->pos = 0;

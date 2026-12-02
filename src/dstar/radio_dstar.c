@@ -4,10 +4,10 @@
 #if CONFIG_DSTAR
 #include <string.h>
 #include "board.h"
+#include "hal_time.h"
 #include "settings/settings.h"
 #if CONFIG_APRS && CONFIG_POSITION
 #include "aprs/aprs_fmt.h"
-#include "hal_time.h"
 #include "position/position.h"
 #endif
 #include "codeplug/codeplug.h"
@@ -20,6 +20,7 @@
 #include "dstar_codeplug.h"
 #include "ambe_wire.h"
 #include "dv_engine.h"
+#include "dv_data.h"
 
 #define QUEUE 16u // retain mic frames during simplex acquisition and the protected header
 #define SIMPLEX_ACQUIRE_MS 120u
@@ -60,6 +61,58 @@ static void *stack_top;
 static dstar_radio_t own;
 #endif
 
+// This small snapshot outlives the lent vocoder window. The modem task is the
+// sole writer; UI readers never block that task or observe a mixed caller/fix.
+static uint32_t received_version;
+static radio_dstar_received_t last_received;
+
+bool radio_dstar_received(radio_dstar_received_t *out)
+{
+	if (!out)
+		return false;
+	uint8_t *to = (uint8_t *)out;
+	const uint8_t *from = (const uint8_t *)&last_received;
+	for (unsigned attempt = 0; attempt < 3; attempt++) {
+		uint32_t version = LOAD(received_version);
+		if (version & 1u)
+			continue;
+		for (unsigned i = 0; i < sizeof *out; i++)
+			to[i] = LOAD(from[i]);
+		if (version == LOAD(received_version))
+			return out->source[0] != '\0';
+	}
+	memset(out, 0, sizeof *out);
+	return false;
+}
+
+static void received_store(const radio_dstar_received_t *in)
+{
+	uint32_t version = LOAD(received_version);
+	STORE(received_version, version + 1u);
+	const uint8_t *from = (const uint8_t *)in;
+	uint8_t *to = (uint8_t *)&last_received;
+	for (unsigned i = 0; i < sizeof *in; i++)
+		STORE(to[i], from[i]);
+	STORE(received_version, version + 2u);
+}
+
+static bool received_source(dstar_radio_t *r, radio_dstar_received_t *out)
+{
+	char source[9] = {0};
+	for (unsigned i = 0; i < 8; i++)
+		source[i] = LOAD(r->source[i]);
+	for (unsigned i = 8; i && source[i - 1u] == ' '; i--)
+		source[i - 1u] = '\0';
+	if (!dstar_source_valid(source))
+		return false;
+	radio_dstar_received(out);
+	if (strcmp(source, out->source) != 0) {
+		memset(out, 0, sizeof *out);
+		memcpy(out->source, source, sizeof source);
+	}
+	return true;
+}
+
 static bool put(voice_queue_t *q, uint8_t gen, const uint8_t *frame)
 {
 	uint8_t h = LOAD(q->head);
@@ -95,6 +148,31 @@ static void receive_message(const char text[DSTAR_MESSAGE_CHARS + 1], void *ctx)
 	for (unsigned i = 0; i <= DSTAR_MESSAGE_CHARS; i++)
 		STORE(r->message[i], text ? text[i] : 0);
 	STORE(r->message_version, version + 2u);
+	if (text && text[0]) {
+		radio_dstar_received_t record;
+		if (received_source(r, &record)) {
+			memcpy(record.message, text, sizeof record.message);
+			record.has_message = true;
+			record.message_ms = hal_millis();
+			received_store(&record);
+		}
+	}
+}
+
+static void receive_data(const uint8_t *line, unsigned length, void *ctx)
+{
+	radio_dstar_received_t record;
+	if (!received_source(ctx, &record))
+		return;
+	int32_t lat = 0, lon = 0;
+	dstar_position_result_t result = dstar_position_parse(line, length, record.source, &lat, &lon);
+	if (result == DSTAR_POSITION_NONE)
+		return;
+	record.has_position = result == DSTAR_POSITION_FIX;
+	record.lat_e7 = lat;
+	record.lon_e7 = lon;
+	record.position_ms = hal_millis();
+	received_store(&record);
 }
 
 static void start(const dstar_header_t *header, void *ctx)
@@ -290,7 +368,10 @@ bool radio_dstar_streaming(void)
 
 void radio_dstar_begin(void)
 {
-	static const dstar_engine_hooks_t hooks = { .rx = { .start = start, .voice = voice, .end = end, .message = receive_message }, .tx_voice = tx_voice };
+	static const dstar_engine_hooks_t hooks = {
+		.rx = { .start = start, .voice = voice, .end = end, .message = receive_message, .data = receive_data },
+		.tx_voice = tx_voice,
+	};
 	radio_dstar_end();
 	if (!radio_dstar_fits())
 		return;

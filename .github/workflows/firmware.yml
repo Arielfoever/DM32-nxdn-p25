@@ -120,6 +120,15 @@ jobs:
             build/current/core/dmr/ambe/ambeFec.c tests/test_dstar_stream.c -o "$RUNNER_TEMP/dstar-stream"
           "$RUNNER_TEMP/dstar-stream"
 
+      - name: Check D-STAR GPS-A and NMEA reception
+        run: |
+          set -eu
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc/dstar -Ibuild/current/core \
+            src/dstar/dv_data.c src/dstar/dv_frame.c \
+            build/current/core/aprs/aprs_fmt.c build/current/core/position/nmea.c \
+            tests/test_dstar_data.c -o "$RUNNER_TEMP/dstar-data"
+          "$RUNNER_TEMP/dstar-data"
+
       - name: Check D-STAR GMSK receive acquisition
         run: |
           set -eu

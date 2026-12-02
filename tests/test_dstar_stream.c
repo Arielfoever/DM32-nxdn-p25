@@ -16,8 +16,9 @@ static const uint8_t voice_a[DSTAR_VOICE_BYTES] = { 0x37, 0xad, 0x7c, 0x4e, 0, 0
 static const uint8_t voice_b[DSTAR_VOICE_BYTES] = { 0x49, 0xac, 0x05, 0x11, 0x82, 0x34, 0xde, 0xe2, 0x31 };
 
 struct trace {
-	unsigned starts, late, voices, ends, messages;
+	unsigned starts, late, voices, ends, messages, lines, line_length;
 	char message[DSTAR_MESSAGE_CHARS + 1];
+	uint8_t line[DSTAR_SLOW_LINE_BYTES];
 	dstar_header_t header;
 	uint8_t voice[DSTAR_VOICE_BYTES];
 };
@@ -52,7 +53,18 @@ static void message(const char *text, void *ctx)
 	strcpy(trace->message, text);
 }
 
-static const dstar_stream_ops_t hooks = { .start = start, .voice = voice, .end = end, .message = message };
+static void data(const uint8_t *line, unsigned length, void *ctx)
+{
+	struct trace *trace = ctx;
+	assert(length <= sizeof trace->line);
+	trace->lines++;
+	trace->line_length = length;
+	memcpy(trace->line, line, length);
+}
+
+static const dstar_stream_ops_t hooks = {
+	.start = start, .voice = voice, .end = end, .message = message, .data = data,
+};
 
 static void feed(dstar_stream_t *r, const uint8_t *data, unsigned count, bool invert)
 {
@@ -126,6 +138,7 @@ static void test_metadata(void)
 	}
 	assert(n == data.dprs_len && !memcmp(got, expected, n));
 	assert(t.messages == 2 && !strcmp(t.message, "DM32 / XE1POC"));
+	assert(t.lines == 1 && t.line_length == sizeof expected - 1 && !memcmp(t.line, expected, t.line_length));
 	assert(t.voices == 3 * DSTAR_SUPERFRAME_FRAMES);
 
 	feed(&rx, dstar_end, DSTAR_END_BITS, true);
@@ -139,6 +152,108 @@ static void test_metadata(void)
 		feed(&rx, air, DSTAR_FRAME_BITS, false);
 	}
 	assert(t.messages == 2);
+}
+
+static void slow_bytes(dstar_stream_t *r, const uint8_t *bytes, size_t length, unsigned *seq)
+{
+	while (length) {
+		uint8_t block[6] = {0x35, 0x66, 0x66, 0x66, 0x66, 0x66};
+		unsigned n = length < 5 ? (unsigned)length : 5u;
+		block[0] = (uint8_t)(0x30u | n);
+		memcpy(block + 1, bytes, n);
+		if (!(*seq % DSTAR_SUPERFRAME_FRAMES)) {
+			frame(r, voice_a, 0, false);
+			(*seq)++;
+		}
+		for (unsigned half = 0; half < 2; half++) {
+			uint8_t air[DSTAR_FRAME_BYTES];
+			dstar_frame_encode(air, voice_a, block + half * 3u, (uint8_t)(*seq % DSTAR_SUPERFRAME_FRAMES));
+			feed(r, air, DSTAR_FRAME_BITS, false);
+			(*seq)++;
+		}
+		bytes += n;
+		length -= n;
+	}
+}
+
+static void test_data_boundaries(void)
+{
+	dstar_stream_t r;
+	struct trace t = {0};
+	dstar_stream_ops_t only_data = hooks;
+	only_data.message = NULL;
+	dstar_stream_init(&r, &only_data, &t);
+	opening(&r, &simplex, false, false);
+	unsigned seq = 0;
+	static const uint8_t long_nmea[] =
+		"$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\r";
+	slow_bytes(&r, long_nmea, sizeof long_nmea - 1u, &seq);
+	assert(t.lines == 1 && t.line_length == sizeof long_nmea - 1u &&
+	       !memcmp(t.line, long_nmea, t.line_length));
+
+	// A new sentence recovers from a truncated previous line, including $$CRC.
+	slow_bytes(&r, (const uint8_t *)"$GPRMC,partial", 14, &seq);
+	slow_bytes(&r, (const uint8_t *)"$$CRC1234,TEST\r", 15, &seq);
+	assert(t.lines == 2 && t.line_length == 15 && !memcmp(t.line, "$$CRC1234,TEST\r", 15));
+
+	// Oversized and control-byte lines are discarded, then the next valid line works.
+	uint8_t large[DSTAR_SLOW_LINE_BYTES + 10];
+	memset(large, 'A', sizeof large);
+	large[0] = '$';
+	large[sizeof large - 1u] = '\r';
+	slow_bytes(&r, large, sizeof large, &seq);
+	static const uint8_t bad[] = { '$', 'G', 'P', 0, 'A', '\r' };
+	slow_bytes(&r, bad, sizeof bad, &seq);
+	assert(t.lines == 2);
+	slow_bytes(&r, long_nmea, sizeof long_nmea - 1u, &seq);
+	assert(t.lines == 3);
+
+	// A reset/call boundary cannot complete another caller's partial report.
+	slow_bytes(&r, long_nmea, 20, &seq);
+	dstar_stream_reset(&r);
+	opening(&r, &simplex, false, false);
+	seq = 0;
+	slow_bytes(&r, long_nmea + 20, sizeof long_nmea - 21u, &seq);
+	assert(t.lines == 3);
+	slow_bytes(&r, long_nmea, sizeof long_nmea - 1u, &seq);
+	assert(t.lines == 4);
+
+	// '$' is legal in an APRS base-91 coordinate and in a GPS-A comment.
+	static const char *positions[] = { "=/5L$!<*e7>7P[", "!1929.00N/09852.00W[$" };
+	uint8_t gpsa[DSTAR_DPRS_BYTES];
+	unsigned length = 0;
+	for (unsigned i = 0; i < sizeof positions / sizeof positions[0]; i++) {
+		length = dstar_dprs_packet(gpsa, (const uint8_t *)"XE1POC  ", positions[i]);
+		assert(length != 0);
+		slow_bytes(&r, gpsa, length, &seq);
+		assert(t.lines == 5u + i && t.line_length == length && !memcmp(t.line, gpsa, length));
+	}
+
+	// A truncated GPS-A line stays intact for CRC rejection. After its terminator,
+	// the next complete report recovers; an embedded '$' never changes framing.
+	slow_bytes(&r, gpsa, 12, &seq);
+	slow_bytes(&r, gpsa, length, &seq);
+	assert(t.lines == 7 && t.line_length == length + 12u);
+	slow_bytes(&r, gpsa, length, &seq);
+	assert(t.lines == 8 && t.line_length == length && !memcmp(t.line, gpsa, length));
+
+	// An oversized GPS-A comment may contain text that looks like a valid NMEA
+	// report. Drop through the terminator instead of treating that text as a fix.
+	uint8_t oversized[400];
+	memset(oversized, 'A', sizeof oversized);
+	static const char prefix[] = "$$CRC0000,XE1POC>APRS,DSTAR*:!1929.00N/09852.00W[";
+	memcpy(oversized, prefix, sizeof prefix - 1u);
+	unsigned offset = DSTAR_SLOW_LINE_BYTES + 10u;
+	memcpy(oversized + offset, long_nmea, sizeof long_nmea - 1u);
+	unsigned total = offset + sizeof long_nmea - 1u;
+	uint16_t crc = dstar_fcs(oversized + 10, total - 10u);
+	static const char hex[] = "0123456789ABCDEF";
+	for (unsigned i = 0; i < 4; i++)
+		oversized[5 + i] = (uint8_t)hex[(crc >> (12u - 4u * i)) & 15u];
+	slow_bytes(&r, oversized, total, &seq);
+	assert(t.lines == 8);
+	slow_bytes(&r, gpsa, length, &seq);
+	assert(t.lines == 9 && t.line_length == length && !memcmp(t.line, gpsa, length));
 }
 
 static void test_conversation(bool invert)
@@ -306,6 +421,7 @@ static void test_channel_words(void)
 int main(void)
 {
 	test_metadata();
+	test_data_boundaries();
 	test_conversation(false);
 	test_conversation(true);
 	test_late_entry();

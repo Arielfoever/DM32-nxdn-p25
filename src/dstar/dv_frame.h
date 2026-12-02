@@ -33,6 +33,8 @@ typedef struct {
 
 // Serialize the same bytes for the opening header and the repeated slow-data header.
 void dstar_header_pack(const dstar_header_t *header, uint8_t raw[DSTAR_HEADER_WITH_FCS]);
+// The reflected CRC shared by the radio header and GPS-A packets.
+uint16_t dstar_fcs(const uint8_t *bytes, unsigned length);
 void dstar_slow_header(const uint8_t raw[DSTAR_HEADER_WITH_FCS], uint8_t sequence,
 	uint8_t slow[DSTAR_SLOW_DATA_BYTES]);
 
