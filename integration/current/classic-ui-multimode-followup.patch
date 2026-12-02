@@ -1173,10 +1173,10 @@
  
 @@ -2697,7 +2820,7 @@
  {
+     (void)argc; (void)argv;
  #if CONFIG_UI_KAWAII && CONFIG_UI_COLOR
      if (argc > 1 && !strcmp(argv[1], "--menu-icons")) { factory_menu_icon_checks(); return fails != 0; }
 -    if (argc > 1 && !strcmp(argv[1], "--classic")) { factory_classic_checks(); factory_menu_icon_checks(); return fails != 0; }
 +    if (argc > 1 && !strcmp(argv[1], "--classic")) { factory_classic_checks(); factory_menu_icon_checks(); factory_digital_checks(); factory_wiresx_checks(); factory_dual_zone_checks(); return fails != 0; }
- #else
-     (void)argc; (void)argv;
  #endif
+ 	scan_and_dv_checks();
