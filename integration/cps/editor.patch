@@ -1,5 +1,5 @@
 diff --git a/static/js/codeplug/channelmodes.js b/static/js/codeplug/channelmodes.js
-index 504f112..2854ff2 100644
+index 504f112..95fa51b 100644
 --- a/static/js/codeplug/channelmodes.js
 +++ b/static/js/codeplug/channelmodes.js
 @@ -19,7 +19,7 @@
@@ -15,7 +15,7 @@ index 504f112..2854ff2 100644
  export const SHARE = { off: 0, identity: 1, whole: 2 };
  const TAG_HDR = 5, TAG_FB = 4, SYS_HDR = 28, ENTRY_HDR = 4;
  
-+const P25_LIST_BASE = 0x1F00;
++export const P25_LIST_BASE = 0x1F00;
 +const contactNumber = (contact) => typeof contact === "object" ? contact?.number : contact;
 +function listCheck(name, numbers) {
 +	return numbers.slice(0, LIMITS.baseListContacts).reduce((h, n) => (31 * h + n) & 0xFFFF, nameCheck(name));
@@ -199,18 +199,30 @@ index 023223e..ec5f80d 100644
  	const aes128 = memory && !c.kind && c.mode === "dmr" && priv === DMR_PRIV.aes128;
  	if (memory && !c.kind && c.mode === "dmr" && priv > DMR_PRIV.default && priv <= DMR_PRIV.aes128) {
 diff --git a/static/js/editor/app.js b/static/js/editor/app.js
-index 78a9392..efff4a5 100644
+index 78a9392..9b21158 100644
 --- a/static/js/editor/app.js
 +++ b/static/js/editor/app.js
-@@ -16,7 +16,6 @@ import { BOOT_IMAGE_EDGE, packBootImage, BOOT_COLOR_EDGE, packBootColor, bootCol
+@@ -15,8 +15,7 @@ import { LIMITS, decodeGeneral } from "../codeplug/records.js?v=4a6f63fa1c";
+ import { BOOT_IMAGE_EDGE, packBootImage, BOOT_COLOR_EDGE, packBootColor, bootColorForWrite } from "../codeplug/bootimage.js?v=e2482525d8";
  import { CpsSerial, TransportError, estimate, keepIdentity, IDENTITY, iddbRanges } from "../codeplug/transport.js?v=c646c8ea83";
  import { FastError } from "../codeplug/fastlink.js?v=d7aaac3b33";
- import { areaForWrite, KEYS, RECORD_KEYS, SIG_STEPS, SIG_HZ_MAX, SIG_HZ_UNIT, SIG_MS_MAX, recordValid, sameRecord } from "../codeplug/kv.js?v=ad0b2d983d";
+-import { areaForWrite, KEYS, RECORD_KEYS, SIG_STEPS, SIG_HZ_MAX, SIG_HZ_UNIT, SIG_MS_MAX, recordValid, sameRecord } from "../codeplug/kv.js?v=ad0b2d983d";
 -import { toSerial, CLICK_WAIT_MS } from "../flasher/netmode.js?v=c16ffd9bbf";
++import { KEYS, RECORD_KEYS, SIG_STEPS, SIG_HZ_MAX, SIG_HZ_UNIT, SIG_MS_MAX, recordValid, sameRecord } from "../codeplug/kv.js?v=ad0b2d983d";
  import { convert as convertDb, readHeader as dbHeader } from "../codeplug/iddb.js?v=c16ffd9bbf";
  import { convertIddb, iddbEnd } from "../codeplug/sources/output.js?v=57be309ad3";
  import { FakeCpsRadio } from "../codeplug/fakecps.js?v=f2317c7c75";
-@@ -34,6 +33,7 @@ import * as diag from "../diag.js?v=c16ffd9bbf";
+@@ -26,14 +25,15 @@ import { History } from "./undo.js?v=c16ffd9bbf";
+ import { bulkColumns, columns, channelForm, formDialog, membersDialog, refLabel, parseAreaKey } from "./views.js?v=023abcf07e";
+ import { systemsTab, systemsShown, modeSettingsPart, keyringPart } from "./modesview.js?v=121b47d6ea";
+ import { drawBootPreview, BOOT_PREVIEW_WIDTH, BOOT_PREVIEW_HEIGHT } from "./bootpreview.js?v=e2482525d8";
+-import { syncModes, withoutSecrets, MODE_KEY } from "../codeplug/channelmodes.js?v=dfce712279";
+-import { openFile, saveBytes, secretFreeBytes, stockAesAreaForWrite, tftpBytes, datedName, FileError, imageFrom, saveDraft, loadDraft, clearDraft } from "./files.js?v=4cdafb8752";
++import { syncModes, withoutSecrets } from "../codeplug/channelmodes.js?v=dfce712279";
++import { openFile, saveBytes, secretFreeBytes, settingsForWrite, tftpBytes, datedName, FileError, imageFrom, saveDraft, loadDraft, clearDraft } from "./files.js?v=4cdafb8752";
+ import { extensions } from "./extensions.js?v=c16ffd9bbf";
+ import "./parts.js?v=5ee27a7c00";
+ import * as diag from "../diag.js?v=c16ffd9bbf";
  import { initReporting, reportedLine } from "../report.js?v=c16ffd9bbf";
  import { updateFor } from "../flasher/version.js?v=c16ffd9bbf";
  
@@ -256,6 +268,76 @@ index 78a9392..efff4a5 100644
  				return null;
  			}
  		}
+@@ -1185,15 +1172,8 @@ async function planWrite() {
+ 		// the same codeplug with this radio's own name, ID and boot text kept, and what each would send
+ 		// (compared byte for byte: two plans can send the same number of bytes. The second is planned only when there
+ 		// is something to keep: each plan is a pass over every block's CRC)
+-		if (S.stockAes) {
+-			const problem = stockAesAreaForWrite(file.bytes, c.image.bytes, S.model.base?.bytes);
+-			if (problem) return say(t(`editor.stock_aes.${problem.code}`, { id: problem.id }), "bad");
+-		} else {
+-			// An opened file is not a snapshot of the target radio. Its live standalone mode tags must travel with its channel records.
+-			const forceKeys = S.fromRadio ? [] : S.model.channels.filter((ch) => ch.kind && ch.number && ch.system == null)
+-				.map((ch) => MODE_KEY.tag + ch.number - 1);
+-			areaForWrite(file.bytes, c.image.bytes, S.model.base?.bytes, { forceKeys });
+-		}
++		const problem = settingsForWrite(file.bytes, c.image.bytes, S.model, { fromRadio: S.fromRadio, stockAes: S.stockAes });
++		if (problem) return say(t(`editor.stock_aes.${problem.code}`, { id: problem.id }), "bad");
+ 		if (c.transport.colorSplash) bootColorForWrite(file.bytes, c.image.bytes, S.model.base?.bytes, S.model.general, !S.fromRadio);
+ 		const kept = keepIdentity(file, c.image);
+ 		const differs = IDENTITY.some(([a, b]) => kept.bytes.subarray(a, b).some((x, i) => x !== file.bytes[a + i]));
+diff --git a/static/js/editor/files.js b/static/js/editor/files.js
+index 6197c38..67beded 100644
+--- a/static/js/editor/files.js
++++ b/static/js/editor/files.js
+@@ -14,8 +14,9 @@ import { classify } from "../codeplug/detect.js?v=d2dd5fb3ba";
+ import { importStock, STOCK, RDT_MD380 } from "../codeplug/stock_tyt.js?v=a41dac85a2";
+ import { DM32_STOCK, importStock as importDm32 } from "../codeplug/stock_baofeng.js?v=1d550a61cb";
+ import { empty, encode } from "../codeplug/model.js?v=1fd60e66a2";
+-import { KEY_BASE, KEY_MAX, withoutSecrets } from "../codeplug/channelmodes.js?v=dfce712279";
+-import { areaForWrite, decodeArea, putArea, KV_ADDR, KV_SIZE } from "../codeplug/kv.js";
++import { KEY_BASE, KEY_MAX, MODE_KEY, P25_LIST_BASE, withoutSecrets } from "../codeplug/channelmodes.js?v=dfce712279";
++import { LIMITS } from "../codeplug/records.js?v=4a6f63fa1c";
++import { areaForWrite, decodeArea, dedupe, getValue, putArea, KV_ADDR, KV_SIZE } from "../codeplug/kv.js";
+ 
+ // code: the editor.err.* text; params: what the file was, for the error report (never its contents)
+ export class FileError extends Error {
+@@ -172,6 +173,35 @@ export function stockAesAreaForWrite(file, radio, base) {
+ 	return null;
+ }
+ 
++// Fixed list records travel with the file. Their P25 overflow must follow, even when the file was
++// reopened without edits. All other settings keep the normal three-way merge and AES conflict checks.
++export function settingsForWrite(file, radio, model, { fromRadio, stockAes }) {
++	const source = fromRadio ? null : decodeArea(file);
++	const isList = ({ key }) => key >= P25_LIST_BASE && key < P25_LIST_BASE + LIMITS.rxLists;
++	const lists = source && ["empty", "valid"].includes(source.state)
++		? dedupe(source.entries).filter(isList).map(({ key, value }) => ({ key, value: value.slice() })) : null;
++	if (lists?.length && decodeArea(radio).state === "newer")
++		throw new RangeError("Newer codeplug settings area; cannot restore P25 RX list members");
++	if (stockAes) {
++		const problem = stockAesAreaForWrite(file, radio, model.base?.bytes);
++		if (problem) return problem;
++	} else {
++		const forceKeys = fromRadio ? [] : model.channels.filter((ch) => ch.kind && ch.number && ch.system == null)
++			.map((ch) => MODE_KEY.tag + ch.number - 1);
++		areaForWrite(file, radio, model.base?.bytes, { forceKeys });
++	}
++	if (!lists) return null;
++	const merged = decodeArea(file);
++	if (merged.state === "newer") return null;
++	const have = dedupe(merged.entries).filter(isList);
++	if (lists.length === have.length && lists.every(({ key, value }) => {
++		const previous = getValue(have, key);
++		return previous && equal(previous, value);
++	})) return null;
++	putArea(file, [...merged.entries.filter((e) => !isList(e)), ...lists]);
++	return null;
++}
++
+ // A saved file's name without its extension: the codeplug's name and the local date and time, name-YYYY-MM-DD-HHMM, so
+ // saves taken over time sort and never collide. A name that already ends in one (a dated file, loaded again) gets
+ // the new one in its place
 diff --git a/static/js/editor/views.js b/static/js/editor/views.js
 index d82dc68..e9e6def 100644
 --- a/static/js/editor/views.js

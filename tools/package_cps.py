@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -25,7 +26,7 @@ Open in Chrome or Edge. Use the programming cable with the radio booted normally
 """
 
 
-def package(out, source=URL):
+def package(out, source=URL, firmware_dir=ROOT / "dist"):
     strings = json.loads((ASSETS / "strings.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -35,6 +36,11 @@ def package(out, source=URL):
         git("fetch", "-q", "--depth=1", str(source), BASE)
         git("checkout", "-q", "--detach", BASE)
         git("apply", str(ASSETS / "editor.patch"))
+        manifests = sorted(firmware_dir.resolve().glob("rfoundry-dm32-*.json"))
+        if not manifests:
+            raise ValueError(f"No firmware manifests in {firmware_dir}")
+        # Bind the offline release inventory and both footer stamps to the firmware being published.
+        subprocess.run([sys.executable, tree / "tools/set_firmware.py", *manifests], check=True)
         for lang, name in (("es", "codeplug/index.html"), ("en", "en/codeplug/index.html")):
             p = tree / name
             html = p.read_text()
@@ -50,7 +56,9 @@ def package(out, source=URL):
         suite = (ROOT / "build/current/site/tests/p25-lists.test.mjs").read_text()
         test_path = tree / "tests/release-lists.test.mjs"
         test_path.write_text(suite)
-        subprocess.run(["node", "--test", str(test_path)], check=True)
+        write_test = tree / "tests/release-file-write.test.mjs"
+        write_test.write_bytes((ASSETS / "file-write.test.mjs").read_bytes())
+        subprocess.run(["node", "--test", str(test_path), str(write_test)], check=True)
         paths = ["LICENSE", "NOTICE", "codeplug/index.html", "en/codeplug/index.html", "manifest.webmanifest"]
         for directory in ("static", "data"):
             paths.extend(p.relative_to(tree).as_posix() for p in sorted((tree / directory).rglob("*")) if p.is_file())
@@ -65,5 +73,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=URL, help="pinned editor Git repository or local mirror")
     parser.add_argument("--out", type=Path, default=ROOT / "dist/dm32-codeplug-editor.zip")
+    parser.add_argument("--firmware-dir", type=Path, default=ROOT / "dist", help="packaged firmware manifests and images")
     args = parser.parse_args()
-    package(args.out, args.source)
+    package(args.out, args.source, args.firmware_dir)
