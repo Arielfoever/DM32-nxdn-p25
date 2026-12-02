@@ -57,7 +57,7 @@ diff --git a/core/radio/radio_am.c b/core/radio/radio_am.c
 index 352c1de..5ea6835 100644
 --- a/core/radio/radio_am.c
 +++ b/core/radio/radio_am.c
-@@ -17,6 +17,12 @@ bool radio_am_capable(void)
+@@ -17,6 +17,16 @@
  	return CONFIG_AM_RX && (board.caps & CAP_AM_RX) != 0 && board.radio != NULL && board.radio->rx_am != NULL;
  }
  
@@ -69,6 +69,10 @@ index 352c1de..5ea6835 100644
 +
  bool radio_am_channel(const channel_t *ch)
  {
++    if (board.radio != NULL &&
++        board.radio->rx_am_vfo_ok != NULL &&
++        !board.radio->rx_am_vfo_ok(118000000u))
++        return false;
  	return radio_am_capable() && ch->mode == RADIO_MODE_FM && (ch->kind == CODEPLUG_KIND_AM || radio_am_band(ch->rx_hz));
 diff --git a/core/radio/radio_am.h b/core/radio/radio_am.h
 index e955de6..d350662 100644
