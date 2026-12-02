@@ -1583,6 +1583,47 @@ index f50320d..4e9dd5b 100644
 +		if (extendedLists) err("rxLists", null, "contacts", "mode_area_newer");
  		return;
  	}
+diff --git a/site/static/js/codeplug/csv.js b/site/static/js/codeplug/csv.js
+index 5e6ce28..644e3bc 100644
+--- a/site/static/js/codeplug/csv.js
++++ b/site/static/js/codeplug/csv.js
+@@ -168,4 +168,5 @@ const asWord = (words, dflt, lo, hi) => (s) => {
+ 
+ const POWER = { ...POWER_NAMES };
++const CRC_REJECTS = ["Off", "On", "Unchecked"];
+ const powerText = (n) => POWER_NAMES[n] || String(n);
+ const MODES = { fm: "FM", dmr: "DMR" };
+@@ -180,4 +181,5 @@ const YSF_FORMATS = { [DT_VD1]: "V/D-1", [DT_DATA_FR]: "Data FR", [DT_VD2]: "DN"
+ const asChannelMode = (s) => {
+ 	const v = s.trim().toLowerCase().replace(/[_-]/g, " ").replace(/\s+/g, " ");
++	if (v === "dpmr") return { kind: 10 };
+ 	if (v === "dmr tier iii" || v === "dmr tier 3" || v === "t3") return { kind: T3_KIND };
+ 	if (["ysf", "c4fm", "fusion", "system fusion", "yaesu system fusion"].includes(v)) return { kind: YSF_KIND };
+@@ -191,4 +193,5 @@ const asChannelMode = (s) => {
+ };
+ const channelModeText = (r) => {
++	if (r.kind === 10) return "dPMR";
+ 	if (r.kind === T3_KIND) return "DMR Tier III";
+ 	if (r.kind === YSF_KIND) return "YSF";
+@@ -217,4 +220,8 @@ const setRxOnly = (r, s) => {
+ 	const v = asBool(s);
+ 	if (r.kind === T3_KIND && !s.trim()) return;
++	if (r.kind === 10) {
++		r.rxOnly = true;
++		return;
++	}
+ 	if (r.kind === T3_KIND || usesTagTx(r)) r.tagTx = !v;
+ 	else r.rxOnly = v;
+@@ -473,4 +480,9 @@ export const TABLES = {
+ 					r.acceptBadCrc = (r.sfrB & 0x30) === 0x20;
+ 				} },
++			{ header: "CRC Rejects", key: "crcRejects", aliases: [],
++				get: (r) => r.mode === "dmr" && !r.kind ? CRC_REJECTS[r.crcRejects ?? 0] : "",
++				set: (r, s) => {
++					if (s.trim()) r.crcRejects = asWord(CRC_REJECTS, 0, 0, 2)(s);
++				} },
+ 			{ header: "Accept Invalid CRC", key: "acceptBadCrc", aliases: [],
+ 				get: (r) => yesNo(r.acceptBadCrc),
 diff --git a/site/static/js/codeplug/detect.js b/site/static/js/codeplug/detect.js
 index 995286b..fb0e49c 100644
 --- a/site/static/js/codeplug/detect.js
@@ -1688,14 +1729,15 @@ index c85adfd..f292a99 100644
  		sel("dmrPrivacy", "editor.col.dmr_privacy", () => [
 diff --git a/site/tests/p25-lists.test.mjs b/site/tests/p25-lists.test.mjs
 new file mode 100644
-index 0000000..d419690
+index 0000000..e6a7287
 --- /dev/null
 +++ b/site/tests/p25-lists.test.mjs
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,60 @@
 +// SPDX-License-Identifier: MIT
 +import { test } from "node:test";
 +import assert from "node:assert/strict";
 +import { empty, encode, decode, newChannel, newContact } from "../static/js/codeplug/model.js";
++import { exportTable, importTable } from "../static/js/codeplug/csv.js";
 +import { LIST_COUNTS } from "../static/js/codeplug/records.js";
 +import { setKind } from "../static/js/codeplug/channelmodes.js";
 +
@@ -1734,6 +1776,22 @@ index 0000000..d419690
 +	assert.equal(saved.kind, 10);
 +	assert.equal(saved.rxOnly, true);
 +	assert.equal(saved.tagTx, false);
++});
++
++test("CSV preserves all CRC modes, existing values in partial files and dPMR memories", () => {
++	const m = empty();
++	for (let i = 0; i < 3; i++)
++		m.channels.push(newChannel({ name: "DMR" + i, mode: "dmr", crcRejects: i }));
++	const d = newChannel({ name: "dPMR" });
++	m.channels.push(d);
++	setKind(m, d, 10);
++	const dest = empty();
++	assert.deepEqual(importTable(dest, exportTable(m, "channels"), "channels").problems, []);
++	assert.deepEqual(dest.channels.slice(0, 3).map(c => c.crcRejects), [0, 1, 2]);
++	assert.equal(dest.channels[3].kind, 10);
++	assert.equal(dest.channels[3].rxOnly, true);
++	assert.deepEqual(importTable(dest, "Name,Mode,RX Frequency\nDMR2,DMR,446.1\n", "channels").problems, []);
++	assert.equal(dest.channels.find(c => c.name === "DMR2").crcRejects, 2);
 +});
 diff --git a/tests/host/codeplugEditTest.c b/tests/host/codeplugEditTest.c
 index 63de75a..4b04dbe 100644
