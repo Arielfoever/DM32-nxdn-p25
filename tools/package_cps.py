@@ -36,6 +36,7 @@ def package(out, source=URL, firmware_dir=ROOT / "dist"):
         git("fetch", "-q", "--depth=1", str(source), BASE)
         git("checkout", "-q", "--detach", BASE)
         git("apply", str(ASSETS / "editor.patch"))
+        git("apply", str(ASSETS / "m17-destinations.patch"))
         manifests = sorted(firmware_dir.resolve().glob("rfoundry-dm32-*.json"))
         if not manifests:
             raise ValueError(f"No firmware manifests in {firmware_dir}")

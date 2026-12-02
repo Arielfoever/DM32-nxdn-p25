@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { empty, decode, encode, newContact, newChannel } from "../static/js/codeplug/model.js";
 import { settingsForWrite } from "../static/js/editor/files.js";
 import { KV_ADDR } from "../static/js/codeplug/kv.js";
+import { importTable } from "../static/js/codeplug/csv.js";
+import { m17Kind } from "../static/js/codeplug/mode_m17.js";
 
 function imageWithList(n, withKey = false) {
 	const m = empty();
@@ -40,4 +42,20 @@ test("same-radio concurrent list changes survive an unrelated edit; unknown targ
 	const foreign = decode(imageWithList(64));
 	radio.bytes[KV_ADDR + 4] = 2;
 	assert.throws(() => settingsForWrite(encode(foreign).bytes, radio.bytes, foreign, { fromRadio: false, stockAes: false }), RangeError);
+});
+
+test("M17 service destinations survive CSV import and codeplug writes", () => {
+	const csv = (dest) => "Name,Mode,RX Frequency,TX Frequency,M17 Destination\nEcho,M17,433.475,433.475," + dest + "\n";
+	const model = empty();
+	assert.deepEqual(importTable(model, csv("#parrot"), "channels").problems, []);
+	assert.equal(decode(encode(model)).channels[0].params.dest, "#PARROT");
+	for (const invalid of ["AB#CD", "##A", "#123456789"]) {
+		assert.ok(importTable(empty(), csv(invalid), "channels").problems.length, invalid);
+	}
+	const warnings = [];
+	const report = { warn: (field) => warnings.push(field) };
+	m17Kind.validate({}, { can: 0, dest: "#PARROT" }, report);
+	m17Kind.validate({}, { can: 0, dest: "A#B" }, report);
+	m17Kind.settings.validate({ src: "#PARROT" }, report);
+	assert.deepEqual(warnings, ["dest", "src"]);
 });

@@ -133,6 +133,11 @@ que ofrece el flasher. La serie de parches anterior queda en `integration/radiof
 El NAC/RAN de **TX** debe coincidir con el del otro equipo; Pi-Star usa NAC 293 y RAN 1. NXDN 4800 es el «VN» de Icom
 (6,25 kHz). Si el hotspot necesita un offset de cientos de Hz, corrige la radio en **Ajustes › Avanzado › Ajuste frec**.
 
+La radio también funciona como hotspot M17 para un MMDVMHost con M17 y M17Gateway: el host codifica las tramas y la
+radio solo las transmite y devuelve lo que recibe. Un DM-32UV con el interruptor de encendido defectuoso o sin
+altavoz sirve como hotspot dedicado DMR o M17: ver [docs/radio-as-hotspot.md](docs/radio-as-hotspot.md) (puente
+entre los pads **BAT** y **SW** de la placa principal).
+
 Para cambiar el grupo sin editar el codeplug, abre **Menú rápido › TG** en el canal P25 o NXDN e introduce el ID con el teclado o las flechas; en YSF, **Menú rápido › Dest** edita el callsign de destino. **Menú rápido › Code** cambia NAC, RAN o DG-ID según el modo. Estos valores son temporales; usa **Guardar canal** si quieres conservarlos.
 
 ### WIRES-X desde el DM-32UV
