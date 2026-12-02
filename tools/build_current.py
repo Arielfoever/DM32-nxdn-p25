@@ -307,6 +307,7 @@ def prepare(tree, dstar=False):
 	# Optional, persistent Classic visual style; no factory assets or codec material.
 	run('git', 'apply', '--binary', PATCH_DIR / 'classic-ui.patch', cwd=tree)
 	run('git', 'apply', '--binary', '-C1', PATCH_DIR / 'tools-visible-shortcuts.patch', cwd=tree)
+	run('git', 'apply', '--binary', '-C1', PATCH_DIR / 'dec02-radio-cps.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 
