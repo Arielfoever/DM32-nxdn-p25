@@ -306,6 +306,8 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'remove-diagnostic-logging.patch', cwd=tree)
 	# Optional, persistent Classic visual style; no factory assets or codec material.
 	run('git', 'apply', '--binary', PATCH_DIR / 'classic-ui.patch', cwd=tree)
+	# Persistent multimode information layout and Wires-X home return regression.
+	run('git', 'apply', '--binary', PATCH_DIR / 'classic-ui-multimode-followup.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 
