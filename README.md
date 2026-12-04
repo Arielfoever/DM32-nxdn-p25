@@ -31,7 +31,9 @@ los cambios de esta rama en [`integration/current/base.patch`](integration/curre
 | YSF | System Fusion V/D-1, DN y VW |
 | D-STAR | DV simplex en el VFO y en memorias. Guardado verificado en software, con pruebas de RF pendientes |
 
-## Editor de codeplug DM-32UV
+## Editor de codeplug DM-32UV y DM-36
+
+En el DM-36, abre el BIN del codeplug o su respaldo ZIP de firmware abierto. Comprueba el tipo de canal y el NAC antes de escribir. Para verificar el resultado, vuelve a leer el radio y revisa el canal de control si usas P25 troncal.
 
 Descarga [dm32-codeplug-editor.zip](https://github.com/donttellmeimcute/DM32-nxdn-p25/releases/latest/download/dm32-codeplug-editor.zip) de la misma versión que el firmware. Descomprime el ZIP, abre una terminal en esa carpeta y ejecuta `py -m http.server 8000 --bind 127.0.0.1` en Windows o `python3 -m http.server 8000 --bind 127.0.0.1` en Linux o macOS. Abre <http://localhost:8000/codeplug/> en Chrome o Edge. Enciende el radio normalmente, conecta el cable de programación de dos pines, cierra cualquier flasher o programa que use el puerto y selecciona el puerto serie del cable.
 
