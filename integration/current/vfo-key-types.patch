@@ -1201,3 +1201,37 @@ index be93904..a19e94a 100644
  			uint8_t variant = job_ch.vfo_digital & VFO_DIG_NXDN_MASK;
  			if (variant != 0)
  				conv.rate9600 = variant == VFO_VARIANT_SECOND;
+diff --git a/boards/dm32/freertos_board.h b/boards/dm32/freertos_board.h
+index 00a580c..1805681 100644
+--- a/boards/dm32/freertos_board.h
++++ b/boards/dm32/freertos_board.h
+@@ -16,7 +16,14 @@
+ #else
+ // Smaller digital-mode sets can use larger task frames after LTO.
+ // Add space for those stacks while keeping the same heap headroom.
+-#define configTOTAL_HEAP_SIZE	(32 * 1024 + 512 + 1280)
++#if CONFIG_YSF
++// With a reduced protocol set, LTO can deepen the modem task's YSF callback chain.
++// Reserve these extra words in the heap as well so other tasks keep their headroom.
++#define DMR_TASK_STACK          576
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 1280 + (DMR_TASK_STACK - 512) * 4)
++#else
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 1280)
++#endif
+ #define START_TASK_STACK	704
+ #define RADIO_TASK_STACK	832
+ #define UI_TASK_STACK_WORDS	688
+diff --git a/platform/hrc7000/dmr_glue.c b/platform/hrc7000/dmr_glue.c
+index 487e38c..68b2e27 100644
+--- a/platform/hrc7000/dmr_glue.c
++++ b/platform/hrc7000/dmr_glue.c
+@@ -33,7 +33,9 @@
+ #include "task.h"
+ 
+ #define DMR_TASK_PRIORITY	(configMAX_PRIORITIES - 2)
++#ifndef DMR_TASK_STACK
+ #define DMR_TASK_STACK		512	// words: the stack's callback runs on it
++#endif
+ #define DMR_POLL_MS		10
+ 
+ static hrc7000_dmr_t eng;
