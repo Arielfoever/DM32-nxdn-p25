@@ -60,6 +60,16 @@ python tools/clone_settings.py import ajustes.json --port COM5
 
 La importación relee los ajustes al terminar. Si se interrumpe el cable, repite la importación para completar los valores pendientes.
 
+### Registrar una falla de recepción en el DM-32UV
+
+Usa el mismo cable y cliente `rfoundry_debug.py` de la sección anterior. Selecciona el canal afectado en el radio, inicia la captura y reproduce el fallo como de costumbre. Para DMR simplex o por repetidor, ejecuta lo siguiente.
+
+```sh
+python tools/capture_rx.py dmr recepcion.jsonl --port COM4
+```
+
+Para C4FM o FM, cambia `dmr` por `ysf` o `fm`. El archivo conserva la revisión RF cuando el firmware la informa, las frecuencias y los contadores antes, durante y después del fallo. Una captura DMR permite distinguir señal sin llamadas decodificadas de llamadas descartadas por CC o TS. La captura YSF incluye las interrupciones en la entrega de símbolos de transmisión. Puedes adjuntar el archivo a la issue y anotar el instante del fallo.
+
 ## Programación con CHIRP
 
 La comunidad comparte un controlador beta para [PocketCHIRP](https://pocketchirp.com)
