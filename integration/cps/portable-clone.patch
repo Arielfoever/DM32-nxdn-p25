@@ -71,14 +71,15 @@ index 933d300..afd232d 100644
  start();
 diff --git a/static/js/editor/dm32clone.js b/static/js/editor/dm32clone.js
 new file mode 100644
-index 0000000..5c734f7
+index 0000000..ba7cf8d
 --- /dev/null
 +++ b/static/js/editor/dm32clone.js
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,81 @@
 +// SPDX-License-Identifier: MIT
 +import { parseKv } from "../flasher/link.js";
 +import { zip, unzip } from "../flasher/zip.js";
 +import { CodeplugImage, EDITOR_REGIONS, CODEPLUG_SPAN } from "../codeplug/image.js";
++import { decodeArea, encodeArea, KV_ADDR } from "../codeplug/kv.js";
 +import { withoutSecrets } from "../codeplug/channelmodes.js";
 +
 +const format = "dm32-portable/1";
@@ -130,7 +131,14 @@ index 0000000..5c734f7
 +function portable(bytes) {
 +	const result = CodeplugImage.blank();
 +	for (const [a,b] of EDITOR_REGIONS) result.bytes.set(bytes.subarray(a,b), a);
++	const area = decodeArea(result.bytes);
++	if (area.state !== "empty" && area.state !== "valid")
++		throw new Error("Cannot verify the settings in this codeplug");
 +	withoutSecrets(result.bytes);
++	if (area.state === "valid") {
++		// Copy only live settings. Spare bytes can retain values from an older sector.
++		result.bytes.set(encodeArea(decodeArea(result.bytes).entries), KV_ADDR);
++	}
 +	return result;
 +}
 +

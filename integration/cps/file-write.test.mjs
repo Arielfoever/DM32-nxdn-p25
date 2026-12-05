@@ -134,6 +134,13 @@ test("portable copies contain only selected components and leave unit-owned memo
     assert.equal(cp.image.bytes[0x10020], 0xFF);
     assert.equal(decode(cp.image).channels[0].name, "County");
     assert.equal(decode(cp.image).keyring.length, 0);
+    const { KV_ADDR, KV_SIZE } = await import("../static/js/codeplug/kv.js");
+    const stale = imageWithList(32, true);
+    stale.bytes[KV_ADDR + KV_SIZE - 1] = 0xAB;
+    const clean = await readClone(await cloneFile(null, stale));
+    assert.equal(clean.image.bytes[KV_ADDR + KV_SIZE - 1], 0xFF);
+    full.bytes[KV_ADDR + 8] ^= 1;
+    await assert.rejects(cloneFile(null, full), /Cannot verify/);
     const fields = ["tot_s","tot_warn_s","bcl","roger_beep","tx_inhibit","scan_resume","scan_hold_s","scan_delay_ms","scan_dwell_ms","scan_priority","beep_level","key_beep","vox_level","vox_tail_ms","rx_save","rx_save_idle_s","battery_off_s","reply_s","dual_delay_ms","vox"];
     const view = Object.fromEntries(fields.map(k => [k, 0]));
     Object.assign(view, { bcl: "off", scan_resume: "time", vox: "off", reply_s: "codeplug" });
