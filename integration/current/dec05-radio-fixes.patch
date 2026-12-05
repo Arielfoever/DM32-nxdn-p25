@@ -95,7 +95,7 @@ index e7ddf56..50113b7 100644
  		x->level_dbm, x->leave_dbm, x->dmrla, x->reg_area, x->vote_on, x->hunt_strict);
  	dl_text(t, "t3.votes=%u\nt3.vote_moves=%u\nt3.weak_leaves=%u\nt3.adj_refused=%u\nt3.adjacent=%u\n",
 diff --git a/core/debuglink/debuglink_view_radio.c b/core/debuglink/debuglink_view_radio.c
-index 11c245a..12ff460 100644
+index 11c245a..7c368b5 100644
 --- a/core/debuglink/debuglink_view_radio.c
 +++ b/core/debuglink/debuglink_view_radio.c
 @@ -20,6 +20,9 @@
@@ -108,7 +108,7 @@ index 11c245a..12ff460 100644
  #include "dmr/sfr.h"
  #include "input/input.h"
  #if CONFIG_KEY_ASSIGN
-@@ -671,6 +674,16 @@ uint8_t debuglink_radio_feature_op(uint8_t op, const uint8_t *a, uint16_t len)
+@@ -671,6 +674,18 @@ uint8_t debuglink_radio_feature_op(uint8_t op, const uint8_t *a, uint16_t len)
  			return DL_ST_BAD_ARG;
  		}
  		uint16_t v = (uint16_t)(a[1] | (a[2] << 8));
@@ -116,10 +116,12 @@ index 11c245a..12ff460 100644
 +		if (a[0] == 39) {	// portable display theme
 +			if (v > SETTINGS_THEME_BLACK_ORANGE) return DL_ST_BAD_ARG;
 +			settings_t *st = settings_begin();
-+			settings_set_theme(st, (uint8_t)v);
-+			settings_end(hal_millis());
 +			ui_event_t ev = { .kind = UI_EV_APPLY_THEME };
-+			return ui_notify(&ev) ? DL_ST_OK : DL_ST_BUSY;
++			bool queued = ui_notify(&ev);
++			if (queued)
++				settings_set_theme(st, (uint8_t)v);
++			settings_end(hal_millis());
++			return queued ? DL_ST_OK : DL_ST_BUSY;
 +		}
 +#endif
  		if (a[0] == DL_SETTING_MIC_GAIN) {	// not a radio_settings_t field: the UI stores it (radio/mic_gain.h)
@@ -445,15 +447,15 @@ index 2bab40e..0b680b4 100644
  		{ 146520000u, 42, 52 }, { 446000000u, 34, 43 },
  	};
 diff --git a/tools/rfoundry_debug.py b/tools/rfoundry_debug.py
-index 1a11595..dae7396 100644
+index 1a11595..434a05f 100644
 --- a/tools/rfoundry_debug.py
 +++ b/tools/rfoundry_debug.py
-@@ -172,7 +172,7 @@ REGIONS = {0: "none", 1: "ours", 2: "foreign"}
- DATA_OP_SMS, DATA_OP_CALL_ALERT, DATA_OP_RADIO_CHECK, DATA_OP_SETTINGS, DATA_OP_INBOX, DATA_OP_MARK_READ = range(1, 7)
- DATA_OP_EMERGENCY, DATA_OP_EMERGENCY_SETTINGS = 7, 8
- DATA_OP_IP_SETTINGS, DATA_OP_IP_SEND, DATA_OP_TX_SPACING, DATA_OP_IP_CONFIRMED_RATE = 9, 10, 11, 12
--IP_COMPRESS = {"off": 0, "auto": 1, "all": 2}
-+IP_COMPRESS = {"off": 0, "auto": 1, "all": 2, "theme": 39}
- IP_CONFIRMED = {"off": 0, "rules": 1, "all": 2}
- IP_RULE_PORT = 0x80000000
- IP_SEND_MAX = REQ_MAX - 10          # op, u32 destination, flags, two u16 ports
+@@ -257,7 +257,7 @@ SETTINGS = {"tot_s": 1, "tot_warn_s": 2, "bcl": 3, "roger_beep": 4, "tx_inhibit"
+             "roam_probe": 23, "roam_check_s": 24, "roam_beacon_s": 25, "roam_beacon_len_s": 26, "roam_survey": 27,
+             "rpt_beacon": 28, "mic_gain": 29, "dual_delay_ms": 30, "enc_options": 31,
+             "zs_offers": 32, "sfr_cwid": 33, "sfr_rx": 34, "ref_trim": 35,
+-            "tones_off": 36, "gps": 37, "zone_scan_dwell_ms": 38}
++            "tones_off": 36, "gps": 37, "zone_scan_dwell_ms": 38, "theme": 39}
+ 
+ 
+ class DebugLinkError(Exception):

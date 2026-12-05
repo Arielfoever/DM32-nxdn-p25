@@ -26,6 +26,10 @@ class Link:
         return result
 
     def setting(self, key, value):
+        if key == 39:
+            key = "theme"
+        elif key == "theme":
+            raise KeyError("Legacy client accepts the numeric theme ID only")
         if key == self.fail_on:
             raise OSError("Cable disconnected")
         self.values[key] = value

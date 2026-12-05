@@ -63,7 +63,8 @@ def restore(link, values):
     order = [k for k in values if k != "vox"] + ["vox"]
     for name in order:
         if before.get(name) != values[name]:
-            link.setting(name, values[name])
+            # The stock programming-kit client also accepts numeric wire IDs.
+            link.setting(39 if name == "theme" else name, values[name])
     actual = read_preferences(link)
     mismatch = [k for k in values if actual.get(k) != values[k]]
     if mismatch:
