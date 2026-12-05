@@ -1,3 +1,99 @@
+diff --git a/boards/dm32/board.c b/boards/dm32/board.c
+index 8c5dd79..f11f5d2 100644
+--- a/boards/dm32/board.c
++++ b/boards/dm32/board.c
+@@ -124,8 +124,10 @@ const board_t board = {
+ 	.radio = &dm32_radio,
+ 	.power = &dm32_power,
+ 	.flash = &hrc_flash_spi0,
+-#if CONFIG_DIAG
++#if CONFIG_DIAG || (CONFIG_DEBUGLINK && CONFIG_DMR)
+ 	.diag_line = dm32_diag_line,
++#endif
++#if CONFIG_DIAG
+ 	.diag_reset = dm32_diag_reset,
+ #endif
+ #if CONFIG_DMR
+diff --git a/boards/dm32/diag_dm32.c b/boards/dm32/diag_dm32.c
+index 9ce1ebf..d2c7f74 100644
+--- a/boards/dm32/diag_dm32.c
++++ b/boards/dm32/diag_dm32.c
+@@ -8,7 +8,7 @@
+ #include "dmr_rfburst.h"
+ #include "audio_pcm.h"
+ 
+-#if CONFIG_DIAG
++#if CONFIG_DIAG || (CONFIG_DEBUGLINK && CONFIG_DMR)
+ 
+ typedef struct {
+ 	char *p, *end;
+@@ -34,6 +34,7 @@ static void put_u(out_t *o, uint32_t v)
+ 	}
+ }
+ 
++#if CONFIG_DIAG
+ static void put_x(out_t *o, uint32_t v, int digits)
+ {
+ 	for (int i = digits - 1; i >= 0 && o->p < o->end; i--) {
+@@ -41,11 +42,37 @@ static void put_x(out_t *o, uint32_t v, int digits)
+ 	}
+ }
+ 
++#endif
++
+ bool dm32_diag_line(uint8_t i, char *buf, uint8_t len)
+ {
+ 	if (len == 0) {
+ 		return false;
+ 	}
++#if !CONFIG_DIAG
++	// Public builds expose just the modem counters, RF revision, IQ polarity
++	// and noise readings for capture_rx.py, even without the diagnostics menu.
++	if (i < 4) return hrc_dmr_stats_line(i, buf, len);
++	if (i > 5) return false;
++	out_t o = { buf, buf + len - 1 };
++	dm32_radio_diag_t d;
++	dm32_radio_diag(&d);
++	if (i == 4) {
++		put(&o, "iqinv ");
++		put_u(&o, d.rx_iq_inverted);
++		put(&o, " rf ");
++		put(&o, (char[]){d.rf_setup, 0});
++	} else {
++		put(&o, "rssi ");
++		put_u(&o, d.rssi_raw);
++		put(&o, " nz ");
++		put_u(&o, d.noise_raw);
++		put(&o, " fm ");
++		put_u(&o, d.fm_noise);
++	}
++	*o.p = 0;
++	return true;
++#else
+ #if CONFIG_DMR
+ 	// The DMR modem counters first (bring-up), then the board readings
+ 	if (i < HRC_DMR_DIAG_LINES) {
+@@ -237,6 +264,7 @@ bool dm32_diag_line(uint8_t i, char *buf, uint8_t len)
+ 	}
+ 	*o.p = '\0';
+ 	return true;
++#endif
+ }
+ 
+ void dm32_diag_reset(void)
+diff --git a/core/debuglink/debuglink_t3.c b/core/debuglink/debuglink_t3.c
+index e7ddf56..50113b7 100644
+--- a/core/debuglink/debuglink_t3.c
++++ b/core/debuglink/debuglink_t3.c
+@@ -358,6 +358,8 @@ static void t3_roam(const radio_t3_view_t *x, void *ctx)
+ {
+ 	dl_text_t *t = ctx;
+ 	uint32_t now = hal_millis();
++	dl_text(t, "t3.header_cc=%u\nt3.header_hw_ok=%u\nt3.header_syndrome=%u\n",
++		x->header_cc, x->header_hw_ok, x->header_syndrome);
+ 	dl_text(t, "t3.level_dbm=%d\nt3.leave_dbm=%d\nt3.dmrla=%u\nt3.reg_area=0x%04x\nt3.vote_on=%u\nt3.hunt_strict=%u\n",
+ 		x->level_dbm, x->leave_dbm, x->dmrla, x->reg_area, x->vote_on, x->hunt_strict);
+ 	dl_text(t, "t3.votes=%u\nt3.vote_moves=%u\nt3.weak_leaves=%u\nt3.adj_refused=%u\nt3.adjacent=%u\n",
 diff --git a/core/debuglink/debuglink_view_radio.c b/core/debuglink/debuglink_view_radio.c
 index 11c245a..12ff460 100644
 --- a/core/debuglink/debuglink_view_radio.c
@@ -70,6 +166,46 @@ index 8b76cac..a5fd787 100644
  	bool tuning;		// a tune was asked: units are of the old channel until p25_follow_retuned
  	bool have_id;		// the candidate's system identity matched
  	volatile uint8_t seq;	// odd while view is written
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 197e530..4649d5d 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -333,6 +333,8 @@ typedef struct {
+ 	uint8_t ax_svc, ax_result, ax_reason, ax_state;
+ 	bool ptt_wait;		// PTT held, waiting for the grant
+ 	bool can_talk;
++	uint16_t header_syndrome;
++	uint8_t header_cc, header_hw_ok;
+ 	uint8_t last_rx_op, last_rx_slot;	// the last CSBK heard: opcode, slot
+ 	uint8_t last_tx_op;	// the last CSBK sent (0xFF none)
+ 	uint32_t last_rx_ms, last_tx_ms;
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index d563c68..4042440 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -34,6 +34,9 @@
+ #include "radio/beep.h"	// beep_t (beep_play only with CONFIG_BEEP)
+ #include "radio/sigtone.h"
+ #include "radio/vibe.h"	// vibe_t (vibe_play only with CONFIG_VIBRATE)
++#if CONFIG_DMR_TRUNK
++#include "dmr/call/dmr_lc.h"
++#endif
+ #include "radio/tx_limit.h"	// the test TX limit (radio-features.md 3.1)
+ #if CONFIG_MONITOR_SCAN
+ #include "hal_time.h"
+@@ -3887,6 +3890,12 @@ static bool t3_tap(const dmr_burst_t *b, uint32_t now_ms, void *ctx)
+ #endif
+ 		const uint8_t *data = b->payload;
+ 		uint8_t recovered[T3_CSBK_BYTES];
++		if (b->kind == DMR_BURST_CSBK || b->kind == DMR_BURST_MBC_HEADER) {
++			uint16_t mask = b->kind == DMR_BURST_CSBK ? T3_CRC_MASK_CSBK : T3_CRC_MASK_MBC_HDR;
++			radio_t3v.header_cc = b->cc;
++			radio_t3v.header_hw_ok = b->crc_ok;
++			radio_t3v.header_syndrome = dmr_crc_ccitt(data, 10) ^ mask ^ ((data[10] << 8) | data[11]);
++		}
+ 		if (!b->crc_ok && sm->t3_recheck && (t3s.cfg.opts & T3_OPT_LISTEN_ONLY) &&
+ 		    (b->kind == DMR_BURST_CSBK || b->kind == DMR_BURST_MBC_HEADER)) {
+ 			memcpy(recovered, data, sizeof recovered);
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
 index 027bb77..a1f7da2 100644
 --- a/core/ui/ui_app.c
