@@ -65,13 +65,16 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  		vfo_set_hz(sm, hz);
  		tune(sm, now_ms);
  	} else {
-@@ -5348,63 +5353,48 @@
+@@ -5348,63 +5353,51 @@
  	if (scan_on(sc)) {
  		scan_stop(sm, false, now_ms);
  	}
 +	uint32_t step_hz = sm->vfo_step_set;
 +	if (step_hz == 0)
-+		step_hz = sm->view.ch.mode == RADIO_MODE_DSTAR ? 6250u :
++		step_hz =
++#if CONFIG_DSTAR
++			  sm->view.ch.mode == RADIO_MODE_DSTAR ? 6250u :
++#endif
 +			  sm->view.ch.bw == RADIO_BW_25K || sm->view.am ? 25000u : RADIO_VFO_STEP_HZ;
  	if (kind == SCAN_VFO) {
 -		if (!sm->view.vfo) {
@@ -153,7 +156,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  	} else if (sm->view.vfo || !sm->have_channels) {
  		return;
  	}
-@@ -5423,9 +5413,12 @@
+@@ -5423,9 +5416,12 @@
  	sc->origin_vfo = sm->view.vfo;
  	sc->origin_pos = sm->view.zone_pos;
  	sc->origin_hz = sm->view.ch.rx_hz;
@@ -166,7 +169,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  	if (kind == SCAN_ZONE && sm->zone.count > 1 && sm->zone.priority) {
  		for (uint16_t i = 0; i < sm->zone.count; i++) {
  			if (sm->zone.channels[i] == sm->zone.priority && scan_usable(i, sm)) {
-@@ -9770,8 +9763,7 @@
+@@ -9770,8 +9766,7 @@
  static bool monitor_allowed(uint32_t hz, void *ctx)
  {
  	(void)ctx;
@@ -176,7 +179,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  }
  
  static uint32_t monitor_first(const struct mc_cfg *cfg, uint32_t from)
-@@ -9779,8 +9771,6 @@
+@@ -9779,8 +9774,6 @@
  	uint32_t result = 0;
  	for (uint8_t i = 0; i < board_band_count(); i++) {
  		const band_t *band = &board.bands[i];
@@ -185,7 +188,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  		uint32_t lo = band->lo_hz > from ? band->lo_hz : from;
  		uint32_t hi = band->hi_hz < cfg->hi ? band->hi_hz : cfg->hi;
  		if (lo > hi)
-@@ -9866,7 +9856,7 @@
+@@ -9866,7 +9859,7 @@
  		return false;
  #endif
  	if (sm->view.state != RS_IDLE || sm->ptt || sm->hotspot || sm->standby || sm->power_off_req ||
@@ -194,7 +197,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  		return false;
  #if CONFIG_CW
  	if (sm->view.cw.active || sm->view.cw.preview || sm->view.cw.key_armed)
-@@ -9984,6 +9974,20 @@
+@@ -9984,6 +9977,20 @@
  }
  #endif
  
@@ -215,7 +218,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  static bool monitor_tune_profile(radio_sm_t *sm, uint32_t hz, const monitor_probe_t *profile)
  {
  	dmr_end(sm); // each probe starts with a new receiver, never the preceding decoder's view
-@@ -10005,6 +10009,7 @@
+@@ -10005,6 +10012,7 @@
  	sm->monitor_fm_polls = 0;
  	if (!tune(sm, sm->monitor_clock))
  		return false;
@@ -223,7 +226,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  	sm->monitor_probe_ms = hal_millis();
  #if CONFIG_CW
  	if (profile && profile->mode == MC_CW)
-@@ -10034,6 +10039,9 @@
+@@ -10034,6 +10042,9 @@
  	for (; sm->monitor_probe < MONITOR_PROBES; sm->monitor_probe++) {
  		const monitor_probe_t *p = &monitor_probes[sm->monitor_probe];
  		if (!monitor_mode_ready(p) || (cfg->probe_mask && !(cfg->probe_mask & (1u << p->mode))))
@@ -233,7 +236,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  			continue;
  		if (p->mode == MC_CW && !(cfg->filter & MC_MORSE))
  			continue;
-@@ -10105,9 +10113,9 @@
+@@ -10105,9 +10116,9 @@
  	if (!s->owns_rx || s->restore_fault)
  		return;
  	sm->monitor_clock = now_ms;
@@ -245,7 +248,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  		dmr_end(sm);
  	} else if (cmd == RADIO_MONITOR_SKIP || cmd == RADIO_MONITOR_RESUME) {
  		if (cmd == RADIO_MONITOR_SKIP)
-@@ -10249,8 +10257,22 @@
+@@ -10249,8 +10260,22 @@
  	if (air_running())
  		air_poll(sm);
  #endif
@@ -270,7 +273,7 @@ diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
  	if (scan->state == MC_HELD) {
  		if (scan->cfg.auto_resume) {
  			bool present = st.rssi_dbm < 0 && st.rssi_dbm >= scan->cfg.threshold;
-@@ -10264,7 +10286,7 @@
+@@ -10264,7 +10289,7 @@
  			}
  		}
  		if (sm->view.ch.mode == RADIO_MODE_FM)
@@ -961,6 +964,23 @@ diff --git a/tests/host/Makefile b/tests/host/Makefile
  inputTest: inputTest.c $(CORE)/input/input_engine.c $(CORE)/input/input_engine.h $(CORE)/input/input.h
  	$(CC) $(CFLAGS) $(CORE_HAL) -o $@ inputTest.c $(CORE)/input/input_engine.c
  
+@@ -647,7 +654,7 @@
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ boardBandTest.c
+ 
+ run: run-core
+-run-core: radioCoreTest radioCoreTestNoVfoDmr radioCoreTestP25 radioCoreTestP25T radioCoreTestNxdn radioCoreTestNxdnScrambler radioCoreTestP25Nxdn radioCoreTestYsf radioCoreTestM17 radioCoreTestM17Up radioCoreTestAprs radioCoreTestAprsDmr radioFeaturesTest radioFeaturesTestNoDual roamTest radioListenBandsTest inputTest switchFollowTest aprsRadioTest aprsRadioMdcTest quadratureTest serialmicTest miclevelTest resampleTest \
++run-core: radioCoreTest radioCoreTestNoVfoDmr radioCoreTestP25 radioCoreTestP25T radioCoreTestNxdn radioCoreTestNxdnScrambler radioCoreTestP25Nxdn radioCoreTestYsf radioCoreTestM17 radioCoreTestM17Up radioCoreTestAprs radioCoreTestAprsDmr radioFeaturesTest radioFeaturesTestNoDual roamTest radioListenBandsTest radioListenBandsTestMonitor inputTest switchFollowTest aprsRadioTest aprsRadioMdcTest quadratureTest serialmicTest miclevelTest resampleTest \
+           rx2LinkTest keyassignTest powerSwitchTest powerKeyTest boardBandTest batteryTest aesTest voiceCipherTest
+ 	./aprsRadioTest
+ 	./aprsRadioMdcTest
+@@ -667,6 +674,7 @@
+ 	./radioFeaturesTestNoDual
+ 	./roamTest
+ 	./radioListenBandsTest
++	./radioListenBandsTestMonitor
+ 	./inputTest
+ 	./switchFollowTest
+ 	./quadratureTest
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
