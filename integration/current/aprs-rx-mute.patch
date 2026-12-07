@@ -91,17 +91,17 @@ diff --git a/core/ui/ui_aprs.c b/core/ui/ui_aprs.c
  
  // The rows this build shows, in order: the packet rows (SSID too) only with the AX.25 backend (CONFIG_APRS_AFSK),
  // "Send via" only when there is a choice (both backends built)
-@@ -63,6 +63,9 @@
- 	AP_KISS,
- #if CONFIG_APRS_AFSK
- 	AP_HEARD, AP_SSID,	// set once: last, so the rows above keep their digits
+@@ -59,6 +59,9 @@
+ 	AP_INTERVAL, AP_SMART,
+ #if CONFIG_APRS_AFSK && CONFIG_APRS_DMR
+ 	AP_VIA,
 +#endif
 +#if CONFIG_APRS_RX
 +	AP_RX_MUTE,
  #endif
- };
- #define N_ROWS	((uint16_t)(sizeof(rows) / sizeof(rows[0])))
-@@ -172,7 +175,8 @@
+ 	AP_KISS,
+ #if CONFIG_APRS_AFSK
+@@ -172,16 +175,25 @@
  		TRN(LABEL_POWER, "Power"), TRN(APRS_LABEL_PATH, "Path"), TRX(APRS_LABEL_SSID, "SSID"),
  		TRN(APRS_LABEL_INTERVAL, "Interval"),
  		TRN(APRS_LABEL_SMARTBEACONING, "SmartBeaconing"), TRN(APRS_LABEL_SEND_VIA, "Send via"),
@@ -111,7 +111,25 @@ diff --git a/core/ui/ui_aprs.c b/core/ui/ui_aprs.c
  	aprs_view_t v;
  	aprs_cfg_t c;
  	bool built = ui_svc_aprs_view(&v);
-@@ -233,6 +237,7 @@
+ 	ui_svc_aprs_cfg(&c);
+-	it->num = i < 10u ? (char)('0' + (i + 1u) % 10u) : 0;	// rows after the 10th have no digit
++	uint16_t shortcut = i;
+ 	i = i < N_ROWS ? rows[i] : AP_COUNT;
+ 	if (i >= AP_COUNT) {
+ 		return;
+ 	}
++#if CONFIG_APRS_RX
++	// The mute row is unnumbered. Keep the existing shortcut digits and the last three rows.
++	if (i == AP_RX_MUTE)
++		shortcut = 10;
++	else if (i == AP_KISS || i == AP_HEARD || i == AP_SSID)
++		shortcut--;
++#endif
++	it->num = shortcut < 10u ? (char)('0' + (shortcut + 1u) % 10u) : 0;
+ 	// Without the AX.25 backend the host port is no TNC: it only takes NMEA positions
+ 	str_copy(it->label, sizeof it->label, i == AP_KISS && !CONFIG_APRS_AFSK ?
+ 		TR(APRS_LABEL_NMEA_ON_USB, "NMEA on USB") : tr(names[i]));
+@@ -233,6 +245,7 @@
  	case AP_SMART: sb_str(&b, c.smart ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off")); break;
  	case AP_VIA: sb_str(&b, tr(via_names[c.via < APRS_VIA_COUNT ? c.via : 0])); break;
  	case AP_KISS: sb_str(&b, c.kiss ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off")); break;
@@ -119,7 +137,7 @@ diff --git a/core/ui/ui_aprs.c b/core/ui/ui_aprs.c
  	case AP_HEARD:
  		if (!CONFIG_APRS_RX) {
  			it->flags |= UI_ITEM_DIM;
-@@ -300,6 +305,7 @@
+@@ -300,6 +313,7 @@
  	case AP_SMART: c.smart = !c.smart; break;
  	case AP_VIA: c.via = (uint8_t)((c.via + 1u) % APRS_VIA_COUNT); break;
  	case AP_KISS: c.kiss = !c.kiss; break;
@@ -240,3 +258,28 @@ diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
  msgctxt "APRS_LABEL_NMEA_ON_USB"
  msgid "NMEA on USB"
  msgstr "USB NMEA"
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1276,6 +1276,10 @@
+ 	{ "G GPS grid page", "ok 6 2", "4", "shows=FN42li", 1, false },
+ 	{ "G GPS pages wrap", "ok 6 2", "up down", "shows=Status", 2, false },
+ 	{ "A KISS on USB", "ok 6 " SIM_TOOLS_APRS, "up up up ok", "aprs_kiss=1", 4, false },
++#if CONFIG_APRS_RX
++	{ "A mute APRS audio", "ok 6 " SIM_TOOLS_APRS " up up up up", "ok",
++	  "focus=Mute_APRS_audio aprs_mute=1", 1, false },
++#endif
+ 	// SSID: the last row (set once); OK steps up and wraps, a long OK steps back
+ 	{ "A SSID shows the default", "ok 6 " SIM_TOOLS_APRS, "up", "focus=SSID shows=7 aprs_ssid=7", 1, false },
+ 	{ "A SSID: the next one", "ok 6 " SIM_TOOLS_APRS " up", "ok ok", "aprs_ssid=9 shows=9", 2, false },
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -3581,6 +3581,7 @@
+ 	else if (strcmp(key, "pos_lon") == 0) snprintf(got, sizeof got, "%d", (int)ui_svc_setting_get(UI_SET_POS_FIXED_LON));
+ 	else if (strcmp(key, "pos_dmrgps") == 0) snprintf(got, sizeof got, "%d", (int)ui_svc_setting_get(UI_SET_POS_DMR_CALLS));
+ 	else if (strcmp(key, "aprs_kiss") == 0) snprintf(got, sizeof got, "%u", aprs_sim.cfg.kiss);
++	else if (strcmp(key, "aprs_mute") == 0) snprintf(got, sizeof got, "%u", aprs_sim.cfg.rx_mute);
+ #if CONFIG_DMR_ROAMING
+ 	else if (strcmp(key, "roam") == 0) snprintf(got, sizeof got, "%u", view.roam.state);	// RROAM_STATE_*
+ 	else if (strcmp(key, "roamzone") == 0) snprintf(got, sizeof got, "%u", view.roam.zone_on);

@@ -166,3 +166,27 @@ diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
  	// Dual watch: manual AM is the selected VFO's, also while the receiver is on the other channel (#166)
  	{ "S VFO manual AM shown over a dual watch hop", "amvfo vfokey quick 4 4 4 back quick 7 expect:avfo=1 tune:b", "quick",
  	  "dual=1 sel=A vfo=0 shows=AM_RX", 1, false },
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -12777,7 +12777,7 @@
+ 	CHECK(!ui_svc_air_code(100));
+ 	CHECK(ui_svc_air_code(0));
+ 	run(50);
+-	CHECK(radio_ysf_in_force(&s) && s.rx_dgid == 0 && s.tx_dgid == 42);
++	CHECK(radio_ysf_in_force(&s) && s.rx_dgid == 0 && s.tx_dgid == 0);
+ 	// A destination for now: what PTT calls; an empty one is ALL
+ 	CHECK(ui_svc_ysf_destination("XE1XYZ"));
+ 	run(50);
+diff --git a/docs/user/07-channels-zones-vfo.md b/docs/user/07-channels-zones-vfo.md
+--- a/docs/user/07-channels-zones-vfo.md
++++ b/docs/user/07-channels-zones-vfo.md
+@@ -434,7 +434,7 @@
+ 
+ - Home and the channel editor show **YSF**. Select the **Data type** for the desired voice or data format. Match **Low deviation** to the hotspot. Leave it **Off** for MMDVMHost <code>LowDeviation=0</code>, or turn it **On** for <code>LowDeviation=1</code> and save the channel. Older memories default to Off. Changing from DN to VW preserves this setting.
+ - Saving the channel as FM or DMR removes its YSF settings: the radio asks first ("Save as FM?").
+-- **DG-ID** (0-127), **Data type** (V/D-1, Data FR, DN, VW) and **Destination** (up to 10 characters) are in the channel's settings. DG-ID 0 receives every DG-ID. The call signs the radio sends (source, downlink, uplink) are set only from a computer for now (`rfoundry_debug.py radio ysf`).
++- **DG-ID** (0-127), **Data type** (V/D-1, Data FR, DN, VW) and **Destination** (up to 10 characters) are in the channel's settings. DG-ID 0 receives every DG-ID. Setting 00 in Quick settings or in the radio's channel editor also sets the transmitted DG-ID to 00. The call signs the radio sends (source, downlink, uplink) are set only from a computer for now (`rfoundry_debug.py radio ysf`).
+ - Scan stops on YSF channels and holds on a call you would hear there, at a deviation the radio can receive. Dual watch takes one as A or B.
+ 
+ ### Leaving the VFO
