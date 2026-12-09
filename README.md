@@ -288,7 +288,9 @@ El radio arranca en inglés por defecto; el idioma se cambia en **Ajustes → Pa
 interfaces en la imagen, usa `--lang` con uno o varios códigos (`es`, `it`, `fr`, `zh`; `en` siempre está incluido),
 separados por comas o espacios, o repite la opción: `python3 tools/build_current.py --lang zh`,
 `--lang zh,fr` o `--lang zh fr`. `--lang` selecciona exactamente esas interfaces (las demás se omiten para no gastar
-flash) y el idioma inicial sigue siendo inglés. Sin `--lang` se mantienen los catálogos predeterminados del árbol.
+flash). Para arrancar en otro idioma, añade `--default-lang zh` (u otro código); su catálogo se compila aunque no
+aparezca en `--lang`. Sin `--default-lang`, el idioma inicial es inglés; sin `--lang` se mantienen los catálogos
+predeterminados del árbol.
 
 La compilación predeterminada del DM-32UV desactiva el servidor de estado HTTP y el repetidor DMR SFR para recuperar RAM.
 

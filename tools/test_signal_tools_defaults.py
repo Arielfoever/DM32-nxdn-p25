@@ -72,6 +72,25 @@ class SignalToolsDefaultsTest(unittest.TestCase):
         command = self.command("--lang", "zh", "fr")
         self.assertFalse([arg for arg in command if arg.startswith("CONFIG_LANG_DEFAULT_")])
 
+    def test_default_language_can_be_selected(self):
+        command = self.command("--default-lang", "zh")
+        self.assertIn("CONFIG_LANG_ZH=y", command)
+        self.assertIn("CONFIG_LANG_DEFAULT_ZH=y", command)
+        for language in ("es", "it", "fr"):
+            self.assertIn(f"CONFIG_LANG_DEFAULT_{language.upper()}=n", command)
+
+    def test_default_language_catalog_is_built_with_a_selection(self):
+        command = self.command("--lang", "fr", "--default-lang", "zh")
+        self.assertIn("CONFIG_LANG_FR=y", command)
+        self.assertIn("CONFIG_LANG_ZH=y", command)
+        self.assertIn("CONFIG_LANG_ES=n", command)
+        self.assertIn("CONFIG_LANG_DEFAULT_ZH=y", command)
+
+    def test_explicit_english_default_leaves_every_other_start_language_off(self):
+        command = self.command("--default-lang", "en")
+        for language in ("es", "it", "fr", "zh"):
+            self.assertIn(f"CONFIG_LANG_DEFAULT_{language.upper()}=n", command)
+
     def test_unknown_language_is_rejected(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
             self.command("--lang", "de")
