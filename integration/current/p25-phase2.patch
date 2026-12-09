@@ -846,9 +846,9 @@ index eb64cf5..c958cbc 100644
 +#include "p25_lcch_access.inc"
 +#include "p25_mbt_follow.inc"
 +
- void p25_follow_unit(p25_follow_t *f, const p25_rx_unit_t *u, uint32_t now)
- {
- 	uint8_t blk[P25_TSBK_BYTES];
+ // A TDULC whose link control is the granted group call's: its group and its talker. A tail left by the previous
+ // call on the channel has another talker (a plain TDU carries no link control: it can't tell)
+ static bool term_names_grant(const p25_follow_t *f, const p25_rx_unit_t *u)
 @@ -944,21 +1023,21 @@ void p25_follow_unit(p25_follow_t *f, const p25_rx_unit_t *u, uint32_t now)
  				continue;
  			}
